@@ -1,0 +1,53 @@
+# --- Private material: never commit ---
+# Assessment brief and personal study notes must not be published.
+docs/instructions/
+docs/study/
+*.pdf
+*Candidate_Brief*
+*Candidate_Pack*.zip
+
+# --- Secrets (deploy-time only, mounted at start-up) ---
+# The users file holds passwords; only the *.sample / template versions belong in git.
+seed-users.json
+users.json
+secrets/
+*.key
+*.pem
+*.p12
+*.jks
+.env
+.env.*
+!.env.example
+
+# --- Java / Maven ---
+target/
+*.class
+*.log
+hs_err_pid*
+.mvn/wrapper/maven-wrapper.jar
+
+# --- Node / frontend ---
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+
+# --- Offline bundle output (built by script, attached to the release, not committed) ---
+bundle/out/
+*.tar
+*.tar.gz
+!docs/**/*.tar.gz
+
+# --- Measurements / generated reports (summaries go in docs/evidence/) ---
+perf-results/
+*.trace.json
+
+# --- IDE / OS ---
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

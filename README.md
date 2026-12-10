@@ -1,0 +1,159 @@
+# geofence-alert
+
+A position-tracking and geofence alerting system. It ingests an at-least-once,
+out-of-order position feed, keeps the current position and track of every asset,
+raises an alert when an asset enters a restricted zone, and gives operators a live map
+console to claim, release and resolve those alerts with a full audit trail.
+It is delivered as an offline bundle that runs with no internet connection.
+
+| Part | Technology |
+|---|---|
+| Backend | Java 21, Spring Boot 3, Maven, JdbcTemplate, Flyway |
+| Database | PostgreSQL 16 + PostGIS |
+| Frontend | React 18, TypeScript (strict), MapLibre GL (no remote tiles, fonts or glyphs) |
+| Runtime | Docker Compose: PostgreSQL, 2 backend instances, nginx (load balancer + console), linux/amd64 |
+
+> **Status:** in progress. Sections marked *pending* will be filled with real
+> measurements and results as each part is completed. Nothing in this file is
+> an estimate presented as a measurement.
+
+---
+
+## Contents
+
+1. [How to run](#1-how-to-run)
+2. [Architecture and data flow](#2-architecture-and-data-flow)
+3. [Rule table](#3-rule-table)
+4. [Key decisions](#4-key-decisions)
+5. [Data findings](#5-data-findings)
+6. [Evidence](#6-evidence)
+7. [Running on MariaDB](#7-running-on-mariadb)
+8. [Building and patching inside an air gap](#8-building-and-patching-inside-an-air-gap)
+9. [Limitations and incomplete areas](#9-limitations-and-incomplete-areas)
+10. [Effort](#10-effort)
+11. [AI-assisted development](#11-ai-assisted-development)
+
+Related documents: [INSTALL.md](INSTALL.md) · [docs/CR-1.md](docs/CR-1.md) · [docs/RUNBOOK.md](docs/RUNBOOK.md)
+
+---
+
+## 1. How to run
+
+### Offline (target machine)
+Follow [INSTALL.md](INSTALL.md). It uses only `docker`, `docker compose`, `tar`, `gzip`,
+`cat` and `sha256sum`. The API and console are served on port **8080**.
+
+### Online (from a clean checkout)
+*pending* — build commands for backend, frontend and images, and the test command.
+
+### Users file
+The users file (username, role, password) is a deploy-time secret. It is mounted into the
+backend containers at start-up and is never committed or baked into an image.
+Passwords are hashed with BCrypt when loaded. See INSTALL.md for the location.
+
+---
+
+## 2. Architecture and data flow
+
+```
+ replay / feed ──► nginx :8080 ──┬──► backend-1 ──┐
+                                 │                ├──► PostgreSQL + PostGIS
+ browser console ◄── SSE ────────┴──► backend-2 ──┘   (single source of truth)
+```
+
+**Principle: every rule is enforced in the database.** Two backend instances share one
+database, so an in-memory lock or cache in one instance protects nothing in the other.
+
+**Ingest path (one batch):**
+1. Each line is parsed and validated on its own, with no database work. Bad lines become rejections.
+2. One transaction: rejected lines are stored for inspection; valid reports are bulk-inserted with
+   `ON CONFLICT (report_id) DO NOTHING RETURNING`. The returned rows are the accepted reports;
+   the rest are duplicates.
+3. For accepted reports, per asset, the newest report is compared with the current position under a
+   row lock taken in `asset_id` order (no deadlocks between instances). Only a newer report moves it.
+4. Zones newly entered (RESTRICTED only) open an alert with an `OPENED` audit entry in the same transaction.
+
+**Live updates:** *pending* — change versions from a database sequence, polled by each instance and
+pushed to its own browsers over Server-Sent Events, so a client on either instance sees every change.
+
+---
+
+## 3. Rule table
+
+| Rule | Mechanism | Test that proves it |
+|---|---|---|
+| R1 Exactly-once effect | Unique `report_id`; `INSERT … ON CONFLICT DO NOTHING RETURNING`; only returned rows drive position and alerts | *pending* |
+| R2 Event-time order | One position row per asset, updated only when the report is newer (deterministic tie-break on equal `observedAt`); row locks in `asset_id` order | *pending* |
+| R3 One active alert | Partial unique index on `(asset_id, zone_id) WHERE status IN ('OPEN','CLAIMED')` | *pending* |
+| R4 One owner | Conditional update `… WHERE status = 'OPEN'`; zero rows updated means the race was lost | *pending* |
+| R5 Audit trail | Audit insert in the same service-layer transaction as the state change; audit table is append-only | *pending* |
+| R6 Bad input isolated | Per-line validation before any database work; rejected lines stored with raw text, code, reason and time | *pending* |
+
+---
+
+## 4. Key decisions
+
+| # | Decision | Alternatives rejected, and why |
+|---|---|---|
+| 1 | Enforce rules with database constraints and conditional writes | Application-level checks or locks: race between two instances |
+| 2 | Plain SQL with JdbcTemplate; Flyway owns the schema | JPA/Hibernate: hides the exact SQL that the rules depend on |
+| 3 | Stateless JWT signed with a key from a mounted secret shared by both instances | Opaque tokens in the database: one extra query per request |
+| 4 | Reject `observedAt` further in the future than a small clock-skew allowance | Accept: one bad timestamp would freeze an asset's current position for years (R2) |
+| 5 | A point on a zone boundary is inside (`ST_Covers`) | `ST_Contains`: a restricted-zone boundary should not be a blind spot |
+
+*More detail and any further decisions will be added as they are made.*
+
+---
+
+## 5. Data findings
+
+*pending* — what is wrong in the supplied feed and zone file, counted, and what the system does
+about each problem (for example a zone crossing the 180° meridian, ring winding, holes,
+multi-part zones, impossible timestamps, conflicting duplicates and out-of-range coordinates).
+
+---
+
+## 6. Evidence
+
+| Item | Result | How measured |
+|---|---|---|
+| Ingest throughput (target ≥ 2,000 lines/s) | *pending* | |
+| Viewport query p95 (target ≤ 100 ms) | *pending* | |
+| Query plans | *pending* | |
+| Frontend profile (target: no task > 200 ms) | *pending* | |
+| Accessibility checks (WCAG 2.1 AA) | *pending* | |
+| Test report | *pending* | |
+
+---
+
+## 7. Running on MariaDB
+
+*pending* — which parts depend on PostgreSQL behaviour and how the same guarantees would be kept.
+
+---
+
+## 8. Building and patching inside an air gap
+
+*pending*
+
+---
+
+## 9. Limitations and incomplete areas
+
+*pending*
+
+---
+
+## 10. Effort
+
+| Day | Hours | Work |
+|---|---|---|
+| | | |
+
+---
+
+## 11. AI-assisted development
+
+*pending* — tools used and how; at least three concrete cases where generated output was wrong,
+unsafe or not good enough, how it was noticed and what was changed; and any instruction files given
+to the agent.
