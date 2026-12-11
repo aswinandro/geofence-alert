@@ -44,7 +44,9 @@ geofence:
     retry-attempts: 3
   live:
     poll-interval-ms: ${LIVE_POLL_INTERVAL_MS:250}
-    heartbeat-seconds: 15
+    # The console treats 2 missed heartbeats (+2 s) as a lost connection: 5 s means a dead
+    # network is noticed in about 12 s.
+    heartbeat-seconds: ${LIVE_HEARTBEAT_SECONDS:5}
     stream-timeout: PT30M
     client-queue: 256
     instance-name: ${INSTANCE_NAME:${HOSTNAME:local}}

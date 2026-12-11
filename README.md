@@ -55,7 +55,13 @@ backend/                       Spring Boot API (Maven)
     util/                      paging and cursors
   src/main/resources/db/migration/   Flyway migrations (forward-only, never edited once applied)
   src/test/                    unit tests + integration tests on real PostgreSQL + PostGIS (Testcontainers)
-frontend/           React + TypeScript console            (pending)
+frontend/                      React + TypeScript console (Vite)
+  src/api/                     contract types, fetch client (problem+json), SSE parser
+  src/live/                    versioned stores, live connection (stream + snapshot), announcer
+  src/map/                     MapLibre map, offline style, canvas-drawn asset symbols
+  src/alerts/                  alert panel and operator workflow
+  src/assets/, src/zones/      asset detail + track; non-map zone membership list
+  src/auth/, src/shell/        sign-in and session; layout and connection state
 deploy/
   dev/              local development database (compose)
   bundle/           delivery topology and offline bundle   (pending)
@@ -82,10 +88,19 @@ cd backend && mvn test
 # Local database + backend
 cp deploy/dev/.env.example deploy/dev/.env        # set POSTGRES_PASSWORD
 docker compose -f deploy/dev/compose.yaml up -d
-cd backend && DB_PASSWORD=<same password> mvn spring-boot:run
+cd backend
+DB_PASSWORD=<same password> \
+USERS_FILE=/path/outside/repo/users.json \
+JWT_SECRET_FILE=/path/outside/repo/jwt.key \
+  mvn spring-boot:run                              # users.json: [{"username","role","password"}]; jwt.key: >= 32 random bytes
 curl localhost:8080/health
+
+# Console (Node 22+), proxies /api to localhost:8080
+cd frontend && npm ci
+npm test && npm run lint && npm run build          # unit/component tests, lint, strict type check + bundle
+npm run dev                                         # http://localhost:5173
 ```
-*Frontend and image build commands: pending.*
+*Image build commands: pending.*
 
 ### Users file
 The users file (username, role, password) is a deploy-time secret. It is mounted into the
@@ -128,6 +143,26 @@ database, so an in-memory lock or cache in one instance protects nothing in the 
    is disconnected rather than slowing the others; it reconnects and reloads the snapshot.
 4. On connect or reconnect the console loads `GET /api/v1/live/assets` and `/live/alerts`, then
    applies stream events, keeping the higher `version` for each asset or alert.
+
+**Console (React + TypeScript, strict):**
+
+| Concern | Design |
+|---|---|
+| Where state lives | Positions and alerts: `VersionedStore`s **outside React**, written only by `LiveConnection`. Views subscribe and re-render at their own pace (alert panel ≤ every 300 ms, zone list ≤ 1 s, map layer ≤ every 250 ms), so 1,500 updates/s never become 1,500 React renders. Zones: loaded once. UI state (selection, forms, tabs): local React state. Session: `sessionStorage`. |
+| Rendering thousands of assets | One MapLibre GeoJSON source redrawn at most 4×/s on the GPU. Symbols are canvas-drawn arrows rotated by heading (a dot when heading is unknown); alerting assets differ in colour and outline. |
+| Live stream from two instances | `fetch`-based SSE reader (EventSource cannot send the bearer token, and a token in the URL would reach access logs). Order on every (re)connect: open stream → load snapshot → apply held events by version. |
+| Connection state | Header pill plus a banner whenever not live: "interrupted at 06:00:05 UTC". A stream with no data for 2 heartbeats (+2 s) is treated as lost; retries back off 1–10 s, and the browser's `online` event retries at once. After any outage the console is correct again without a reload. |
+| Lost races | `409 ALERT_ALREADY_CLAIMED` reads "op07 claimed this alert first. Nothing was changed"; each catalogue code has its own wording. |
+| Accessibility | Every action is a real button or form control; visible 3 px focus ring; focus moves to the next sensible control after each command (never back to the page start). New alerts are announced through one polite live region, summarised at most once per 10 s ("12 new alerts. Latest: …"). "Zones and assets" tab lists which assets are inside which zone without the map. Status is never shown by colour alone. |
+| No external calls | No basemap, glyphs, sprite or web fonts; system fonts only. The built bundle was checked for absolute URLs: only licence comments, error strings and MapLibre attribution links (controls disabled) remain, none fetched. |
+| Responsiveness evidence | `?perf` shows long-task counts (PerformanceObserver); `window.__longTasks` exposes them for a scripted run. Measured numbers: *pending*. |
+
+Tests: [liveConnection.test.ts](frontend/src/live/liveConnection.test.ts) (snapshot/stream merge by
+version, resync after a lost connection drops alerts resolved during the gap, silent stream
+reconnects, 401 stops, no duplicate loops; verified to fail when held events are applied before
+the snapshot), [AlertItem.test.tsx](frontend/src/alerts/AlertItem.test.tsx) (lost claim race
+explained and focused; claim and resolve by keyboard only), SSE parser, store, announcer, meridian
+geometry.
 
 ---
 
@@ -200,6 +235,10 @@ multi-part zones, impossible timestamps, conflicting duplicates and out-of-range
 - **Live updates wait for the oldest open transaction.** A long-running transaction anywhere in the
   database holds the horizon back, so live events pause (nothing is lost) until it finishes.
   Ingest transactions are short; the runbook will say how to find a stuck one.
+- **"Resolved this session"** in the console lists alerts resolved while it was open (up to 500);
+  older resolved alerts are in the API (`GET /api/v1/alerts?status=RESOLVED`), not in the panel.
+- **Recent track** in the asset detail is the last 30 minutes of event time, first 500 reports,
+  then extended live; a late report older than the newest point appears after "Reload track".
 - **Live endpoints are additions** to the supplied contract (`/api/v1/live/*`, `/api/v1/zones`),
   used only by the console.
 

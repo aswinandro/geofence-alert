@@ -17,7 +17,8 @@ public class ZoneController {
         this.zones = zones;
     }
 
-    @GetMapping(path = "/api/v1/zones", produces = "application/geo+json")
+    /** GeoJSON is JSON: a client asking for application/json gets the same document (geo+json preferred). */
+    @GetMapping(path = "/api/v1/zones", produces = { "application/geo+json", "application/json" })
     public Map<String, Object> zones() {
         return zones.asGeoJson();
     }

@@ -7,7 +7,11 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 import com.geofencealert.support.PostgisTestBase;
@@ -143,5 +147,22 @@ class AssetEndpointTest extends PostgisTestBase {
         Map geometry = (Map) z08.get("geometry");
         assertThat(geometry).containsEntry("type", "MultiPolygon");
         assertThat((List) geometry.get("coordinates")).hasSize(2);
+    }
+
+    @Test
+    void zonesAreServedToAClientThatAsksForPlainJson() {
+        // The console sends Accept: application/json; GeoJSON must not be refused with 406.
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(tokenFor(OP1));
+        headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+        ResponseEntity<Map> r = http.exchange("/api/v1/zones", HttpMethod.GET,
+                new HttpEntity<>(headers), Map.class);
+        assertThat(r.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat((List) r.getBody().get("features")).hasSize(12);
+
+        headers.setAccept(List.of(MediaType.valueOf("application/geo+json")));
+        ResponseEntity<String> geo = http.exchange("/api/v1/zones", HttpMethod.GET,
+                new HttpEntity<>(headers), String.class);
+        assertThat(geo.getHeaders().getContentType().toString()).startsWith("application/geo+json");
     }
 }
