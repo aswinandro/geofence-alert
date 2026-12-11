@@ -19,10 +19,21 @@ import org.springframework.stereotype.Repository;
 import com.geofencealert.database.entity.ReportEntity;
 import com.geofencealert.database.support.SqlArrays;
 import com.geofencealert.domain.Report;
+import com.geofencealert.domain.SourceType;
 
 /** Table {@code report}: every accepted report (the tracks). */
 @Repository
 public class ReportRepository {
+
+    /**
+     * CR-1: until the backfill (step 3) has reached a row, its source_type is NULL; the same rule
+     * then derives it from source, so every read returns a source type at every step. Once the
+     * column is NOT NULL (step 4) the fallback is never taken.
+     */
+    private static final String SOURCE_TYPE = "coalesce(source_type, source_type_of(source))";
+
+    private static final String COLUMNS = "id, report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg,"
+            + " source, " + SOURCE_TYPE + " AS source_type, received_at";
 
     private final JdbcTemplate jdbc;
 
@@ -42,11 +53,14 @@ public class ReportRepository {
         }
         jdbc.query(con -> {
             PreparedStatement ps = con.prepareStatement("""
-                    INSERT INTO report (report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source)
-                    SELECT u.report_id, u.asset_id, u.observed_at, u.lat, u.lon, u.kind, u.speed_kn, u.heading_deg, u.source
+                    INSERT INTO report (report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source,
+                                        source_type)
+                    SELECT u.report_id, u.asset_id, u.observed_at, u.lat, u.lon, u.kind, u.speed_kn, u.heading_deg, u.source,
+                           u.source_type
                     FROM unnest(?::text[], ?::text[], ?::timestamptz[], ?::float8[], ?::float8[],
-                                ?::text[], ?::float8[], ?::float8[], ?::text[])
-                         AS u(report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source)
+                                ?::text[], ?::float8[], ?::float8[], ?::text[], ?::text[])
+                         AS u(report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source,
+                              source_type)
                     ORDER BY u.report_id COLLATE "C"
                     ON CONFLICT (report_id) DO NOTHING
                     RETURNING report_id
@@ -60,6 +74,7 @@ public class ReportRepository {
             ps.setArray(7, SqlArrays.float8(con, reports, Report::speedKn));
             ps.setArray(8, SqlArrays.float8(con, reports, Report::headingDeg));
             ps.setArray(9, SqlArrays.text(con, reports, Report::source));
+            ps.setArray(10, SqlArrays.text(con, reports, r -> SourceType.of(r.source()).name()));
             return ps;
         }, rs -> {
             accepted.add(rs.getString(1));
@@ -74,9 +89,8 @@ public class ReportRepository {
             return stored;
         }
         jdbc.query(con -> {
-            PreparedStatement ps = con.prepareStatement("""
-                    SELECT id, report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, received_at
-                    FROM report WHERE report_id = ANY (?::text[])
+            PreparedStatement ps = con.prepareStatement("SELECT " + COLUMNS + """
+                     FROM report WHERE report_id = ANY (?::text[])
                     """);
             ps.setArray(1, con.createArrayOf("text", reportIds.toArray(String[]::new)));
             return ps;
@@ -89,14 +103,18 @@ public class ReportRepository {
 
     /**
      * Stored reports of one asset, oldest observedAt first (ties by reportId), optionally within
-     * [from, to], at most {@code limit} rows. Served by index report_asset_observed_idx.
+     * [from, to] and of one source type, at most {@code limit} rows. Served by index
+     * report_asset_observed_idx; the source type is a filter on the asset's rows (docs/CR-1.md
+     * explains why it has no index of its own).
      */
-    public List<ReportEntity> findTrack(String assetId, Instant from, Instant to, int limit) {
-        StringBuilder sql = new StringBuilder("""
-                SELECT id, report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, received_at
-                FROM report WHERE asset_id = ?""");
+    public List<ReportEntity> findTrack(String assetId, Instant from, Instant to, SourceType sourceType, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM report WHERE asset_id = ?");
         List<Object> args = new ArrayList<>();
         args.add(assetId);
+        if (sourceType != null) {
+            sql.append(" AND ").append(SOURCE_TYPE).append(" = ?");
+            args.add(sourceType.name());
+        }
         if (from != null) {
             sql.append(" AND observed_at >= ?");
             args.add(OffsetDateTime.ofInstant(from, ZoneOffset.UTC));
@@ -122,6 +140,7 @@ public class ReportRepository {
                 rs.getObject("speed_kn", Double.class),
                 rs.getObject("heading_deg", Double.class),
                 rs.getString("source"),
+                SourceType.valueOf(rs.getString("source_type")),
                 rs.getObject("received_at", OffsetDateTime.class).toInstant());
     }
 }

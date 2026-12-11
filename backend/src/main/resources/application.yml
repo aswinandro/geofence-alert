@@ -25,6 +25,10 @@ spring:
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
       connection-timeout: 5000
+      # Shown in pg_stat_activity: which instance and version holds a session (runbook,
+      # CR-1 status and rollback scripts). @project.version@ is filled in by the build.
+      data-source-properties:
+        ApplicationName: geofence-alert-backend/@project.version@ ${HOSTNAME:local}
   flyway:
     enabled: true
     locations: classpath:db/migration

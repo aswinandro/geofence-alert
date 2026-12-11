@@ -1,9 +1,15 @@
-# Delivery topology: database, two backend instances, load balancer, console.
+# Delivery topology: database, two backend instances, two console instances, load balancer.
 # Only the load balancer publishes a port (8080). Images are loaded from the bundle
 # (pull_policy: never): nothing is pulled or built on the target machine.
 #
-# Image versions come from .env (or --env-file versions-<v>.env). Each backend has its own
-# variable so the instances can be upgraded one at a time.
+# Image versions come from .env (or --env-file versions-<v>.env). Each backend and console
+# instance has its own variable so the instances can be upgraded one at a time.
+#
+# Networks: everything except the load balancer's published port lives on "internal", a
+# Docker network with no route out of the host. Backends and consoles have fixed addresses
+# on it, which the load balancer uses directly (config/lb.conf): a recreated container comes
+# back at the same address, and no name is ever looked up outside the host. If 10.89.42.0/24
+# overlaps a network at the site, change it here and in config/lb.conf.
 #
 # Secrets:
 #   secrets/users.json            supplied by the site (see INSTALL.md), mounted read-only
@@ -40,6 +46,8 @@ x-backend: &backend
       read_only: true
       bind:
         create_host_path: false
+  networks:
+    internal:
   read_only: true
   tmpfs:
     - /tmp
@@ -54,6 +62,21 @@ x-backend: &backend
     interval: 5s
     timeout: 3s
     start_period: 60s
+    retries: 3
+
+x-console: &console
+  <<: *hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  mem_limit: 64m
+  # Healthy once nginx serves: "up --wait console-1" returns only then.
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+    interval: 2s
+    timeout: 2s
+    start_period: 10s
     retries: 3
 
 services:
@@ -108,6 +131,8 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - generated-secrets:/run/secrets/generated:ro
+    networks:
+      internal:
     shm_size: 256m
     mem_limit: 2g
     depends_on:
@@ -123,26 +148,40 @@ services:
     <<: *backend
     image: geofence-alert-backend:${BACKEND_1_VERSION:?set BACKEND_1_VERSION (see .env)}
     hostname: backend-1
+    networks:
+      internal:
+        ipv4_address: 10.89.42.11
 
   backend-2:
     <<: *backend
     image: geofence-alert-backend:${BACKEND_2_VERSION:?set BACKEND_2_VERSION (see .env)}
     hostname: backend-2
+    networks:
+      internal:
+        ipv4_address: 10.89.42.12
 
-  console:
-    <<: *hardening
-    image: geofence-alert-console:${CONSOLE_VERSION:?set CONSOLE_VERSION (see .env)}
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop: [ALL]
-    mem_limit: 64m
+  console-1:
+    <<: *console
+    image: geofence-alert-console:${CONSOLE_1_VERSION:?set CONSOLE_1_VERSION (see .env)}
+    networks:
+      internal:
+        ipv4_address: 10.89.42.21
+
+  console-2:
+    <<: *console
+    image: geofence-alert-console:${CONSOLE_2_VERSION:?set CONSOLE_2_VERSION (see .env)}
+    networks:
+      internal:
+        ipv4_address: 10.89.42.22
 
   lb:
     <<: *hardening
     image: nginxinc/nginx-unprivileged:1.28.1-alpine
     ports:
       - "${PUBLISHED_PORT:-8080}:8080"
+    networks:
+      edge:
+      internal:
     volumes:
       - type: bind
         source: ./config/lb.conf
@@ -156,7 +195,20 @@ services:
     depends_on:
       - backend-1
       - backend-2
-      - console
+      - console-1
+      - console-2
+
+networks:
+  # The load balancer's published port.
+  edge:
+  internal:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.89.42.0/24
+          # Addresses Docker assigns itself (db, lb) come from the upper half, so they can
+          # never take one of the fixed addresses below .128.
+          ip_range: 10.89.42.128/25
 
 volumes:
   db-data:

@@ -20,7 +20,8 @@ Every log line carries `requestId`. The load balancer logs it too, so a single i
    (inspect it with `GET /api/v1/rejections`), not slowness.
 2. **Waiting on the database?** `$M/metrics/hikaricp.connections.pending` above 0 means
    requests queue for a connection. In the database:
-   `docker compose exec db psql -U geofence -c "select pid, state, wait_event_type, wait_event, now()-xact_start as xact_age, left(query,80) from pg_stat_activity where datname='geofence' and state <> 'idle' order by xact_start"`.
+   `docker compose exec db psql -U geofence -c "select pid, application_name, state, wait_event_type, wait_event, now()-xact_start as xact_age, left(query,80) from pg_stat_activity where datname='geofence' and state <> 'idle' order by xact_start"`.
+   `application_name` names the instance and version (`geofence-alert-backend/1.1.0 backend-2`).
    Lock waits over 1 s and statements over 1 s are written to `docker compose logs db`.
 3. **Retried batches?** The sender re-sends batches that time out. Load balancer lines for
    `/api/v1/reports/batch` with `durationSec` near 60 or status 502/504 show it. Re-sent
