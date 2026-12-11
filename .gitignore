@@ -51,3 +51,4 @@ perf-results/
 .vscode/
 .DS_Store
 Thumbs.db
+target

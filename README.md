@@ -35,6 +35,24 @@ It is delivered as an offline bundle that runs with no internet connection.
 
 Related documents: [INSTALL.md](INSTALL.md) · [docs/CR-1.md](docs/CR-1.md) · [docs/RUNBOOK.md](docs/RUNBOOK.md)
 
+### Repository layout
+
+```
+backend/            Spring Boot API (Maven)
+  src/main/java/com/geofencealert/
+    health/         GET /health readiness
+    ...             one package per feature: ingest, asset, alert, auth, live, stats
+  src/main/resources/db/migration/   Flyway migrations (forward-only, never edited once applied)
+  src/test/         integration tests against real PostgreSQL + PostGIS (Testcontainers)
+frontend/           React + TypeScript console            (pending)
+deploy/
+  dev/              local development database (compose)
+  bundle/           delivery topology and offline bundle   (pending)
+data/               supplied reference data: zones.geojson, replay.py
+docs/
+  api/openapi.yaml  the API contract
+```
+
 ---
 
 ## 1. How to run
@@ -44,7 +62,19 @@ Follow [INSTALL.md](INSTALL.md). It uses only `docker`, `docker compose`, `tar`,
 `cat` and `sha256sum`. The API and console are served on port **8080**.
 
 ### Online (from a clean checkout)
-*pending* — build commands for backend, frontend and images, and the test command.
+Requires Java 21, Maven 3.9 and Docker.
+
+```bash
+# Tests (start their own PostGIS container)
+cd backend && mvn test
+
+# Local database + backend
+cp deploy/dev/.env.example deploy/dev/.env        # set POSTGRES_PASSWORD
+docker compose -f deploy/dev/compose.yaml up -d
+cd backend && DB_PASSWORD=<same password> mvn spring-boot:run
+curl localhost:8080/health
+```
+*Frontend and image build commands: pending.*
 
 ### Users file
 The users file (username, role, password) is a deploy-time secret. It is mounted into the
