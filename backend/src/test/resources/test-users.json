@@ -1,0 +1,6 @@
+[
+  { "username": "feed",  "role": "INGEST",     "password": "test-only-feed-pw" },
+  { "username": "sup01", "role": "SUPERVISOR", "password": "test-only-sup-pw" },
+  { "username": "op01",  "role": "OPERATOR",   "password": "test-only-op01-pw" },
+  { "username": "op02",  "role": "OPERATOR",   "password": "test-only-op02-pw" }
+]

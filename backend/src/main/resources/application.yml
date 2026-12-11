@@ -22,7 +22,20 @@ spring:
   jackson:
     time-zone: UTC
 
+geofence:
+  security:
+    users-file: ${USERS_FILE:}
+    jwt-secret-file: ${JWT_SECRET_FILE:}
+    jwt-secret: ${JWT_SECRET:}
+    # Longer than any feed replay: replay.py logs in once and drops a batch on 401.
+    token-ttl: ${TOKEN_TTL:PT12H}
+    issuer: geofence-alert
+
+# Actuator (health, metrics) on its own port. The load balancer only forwards the API port,
+# so these endpoints are reachable only from inside the environment.
 management:
+  server:
+    port: ${MANAGEMENT_PORT:9090}
   endpoints:
     web:
       exposure:
@@ -31,3 +44,15 @@ management:
     health:
       probes:
         enabled: true
+
+# Structured JSON logs on stdout: timestamp, level, logger, message, requestId (+ thread).
+logging:
+  structured:
+    format:
+      console: logstash
+    json:
+      exclude: "@version,level_value"
+      rename:
+        "[@timestamp]": timestamp
+        logger_name: logger
+        thread_name: thread
