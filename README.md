@@ -38,12 +38,23 @@ Related documents: [INSTALL.md](INSTALL.md) · [docs/CR-1.md](docs/CR-1.md) · [
 ### Repository layout
 
 ```
-backend/            Spring Boot API (Maven)
+backend/                       Spring Boot API (Maven)
   src/main/java/com/geofencealert/
-    health/         GET /health readiness
-    ...             one package per feature: ingest, asset, alert, auth, live, stats
+    config/                    application-wide Spring config; properties/ = typed settings
+    controller/                HTTP layer only: maps requests to services, no SQL, no transactions
+    dto/request, dto/response  API shapes from openapi.yaml, kept apart from database rows
+    domain/                    core model and rules (Report, ParsedLine, codes, roles)
+    service/                   business logic and transaction boundaries
+    database/
+      entity/                  one record per table row
+      repository/              all SQL, one repository per table (JdbcTemplate)
+      support/                 JDBC helpers (array binding for set-based statements)
+    security/                  JWT issue/verify, users file, filter chain
+    exception/                 catalogue codes and RFC 9457 problem responses
+    filter/                    X-Request-Id and access log
+    util/                      paging and cursors
   src/main/resources/db/migration/   Flyway migrations (forward-only, never edited once applied)
-  src/test/         integration tests against real PostgreSQL + PostGIS (Testcontainers)
+  src/test/                    unit tests + integration tests on real PostgreSQL + PostGIS (Testcontainers)
 frontend/           React + TypeScript console            (pending)
 deploy/
   dev/              local development database (compose)
@@ -112,12 +123,12 @@ pushed to its own browsers over Server-Sent Events, so a client on either instan
 
 | Rule | Mechanism | Test that proves it |
 |---|---|---|
-| R1 Exactly-once effect | Unique `report_id`; `INSERT … ON CONFLICT DO NOTHING RETURNING`; only returned rows drive position and alerts | *pending* |
-| R2 Event-time order | One position row per asset, updated only when the report is newer (deterministic tie-break on equal `observedAt`); row locks in `asset_id` order | *pending* |
+| R1 Exactly-once effect | Unique `report_id`; `INSERT … ON CONFLICT DO NOTHING RETURNING`; only returned rows drive position and alerts | [R1ExactlyOnceTest](backend/src/test/java/com/geofencealert/rules/R1ExactlyOnceTest.java): same batch twice, same batch on 8 connections at once, conflicting duplicate, repeat inside one request |
+| R2 Event-time order | One position row per asset, locked in `asset_id` order; moved only by a newer report (equal `observedAt`: greater `reportId` wins); newer reports applied in event-time order | [R2EventTimeOrderTest](backend/src/test/java/com/geofencealert/rules/R2EventTimeOrderTest.java): late report, tie-break in both orders, 600 shuffled reports on 8 parallel connections. Verified to fail when the newer-than check is removed |
 | R3 One active alert | Partial unique index on `(asset_id, zone_id) WHERE status IN ('OPEN','CLAIMED')` | *pending* |
 | R4 One owner | Conditional update `… WHERE status = 'OPEN'`; zero rows updated means the race was lost | *pending* |
 | R5 Audit trail | Audit insert in the same service-layer transaction as the state change; audit table is append-only | *pending* |
-| R6 Bad input isolated | Per-line validation before any database work; rejected lines stored with raw text, code, reason and time | *pending* |
+| R6 Bad input isolated | Per-line validation before any database work; rejected lines stored with raw text, code, reason, time and request id; listed by `GET /api/v1/rejections` | [R6BadInputIsolatedTest](backend/src/test/java/com/geofencealert/rules/R6BadInputIsolatedTest.java) (mixed batch, all-bad batch, bad and good batches in parallel, inspection API) and [ReportParserTest](backend/src/test/java/com/geofencealert/service/ReportParserTest.java) (every validity rule) |
 
 ---
 

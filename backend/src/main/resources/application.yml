@@ -3,6 +3,11 @@
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
+  tomcat:
+    # A batch over the 5 MB limit is answered 413 before its body is read. Tomcat discards the
+    # unread rest of the body up to this size so the client receives the 413 instead of a reset
+    # connection (which a client such as replay.py would retry as a network error).
+    max-swallow-size: 16MB
 
 spring:
   application:
@@ -30,6 +35,13 @@ geofence:
     # Longer than any feed replay: replay.py logs in once and drops a batch on 401.
     token-ttl: ${TOKEN_TTL:PT12H}
     issuer: geofence-alert
+  ingest:
+    max-lines: 1000
+    max-bytes: 5242880
+    # observedAt later than server time + this is rejected (a report from 2031 would otherwise
+    # become the current position and freeze the asset there for years).
+    future-skew: ${INGEST_FUTURE_SKEW:PT5M}
+    retry-attempts: 3
 
 # Actuator (health, metrics) on its own port. The load balancer only forwards the API port,
 # so these endpoints are reachable only from inside the environment.
