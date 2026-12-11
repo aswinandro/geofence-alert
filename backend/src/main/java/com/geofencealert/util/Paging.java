@@ -12,6 +12,7 @@ import com.geofencealert.exception.ApiException;
 public final class Paging {
 
     private static final String PREFIX = "v1:";
+    private static final String TEXT_PREFIX = "t1:";
 
     private Paging() {
     }
@@ -30,6 +31,28 @@ public final class Paging {
     public static String encodeCursor(long lastId) {
         return Base64.getUrlEncoder().withoutPadding()
                 .encodeToString((PREFIX + lastId).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A cursor that continues after a text key (e.g. an assetId). */
+    public static String encodeTextCursor(String lastKey) {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString((TEXT_PREFIX + lastKey).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The text key to continue after; "" when there is no cursor. */
+    public static String decodeTextCursor(String cursor) {
+        if (cursor == null || cursor.isEmpty()) {
+            return "";
+        }
+        try {
+            String decoded = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+            if (!decoded.startsWith(TEXT_PREFIX)) {
+                throw new IllegalArgumentException();
+            }
+            return decoded.substring(TEXT_PREFIX.length());
+        } catch (IllegalArgumentException e) {
+            throw ApiException.validation("cursor is not valid");
+        }
     }
 
     /** The id to continue after; 0 when there is no cursor (start from the beginning). */

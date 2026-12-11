@@ -71,7 +71,8 @@ public class AlertRepository {
      */
     public Optional<AlertEntity> claimIfOpen(long id, String username) {
         return jdbc.query("""
-                UPDATE alert SET status = 'CLAIMED', claimed_by = ?, claimed_at = now(), version = nextval('live_version')
+                UPDATE alert SET status = 'CLAIMED', claimed_by = ?, claimed_at = now(), version = nextval('live_version'),
+                                 changed_xid = pg_current_xact_id()
                 WHERE id = ? AND status = 'OPEN'
                 RETURNING %s
                 """.formatted(COLUMNS), AlertRepository::map, username, id).stream().findFirst();
@@ -91,7 +92,8 @@ public class AlertRepository {
     /** CLAIMED -> OPEN. The caller holds the row lock and has checked the state. */
     public AlertEntity markReleased(long id) {
         return jdbc.queryForObject("""
-                UPDATE alert SET status = 'OPEN', claimed_by = NULL, claimed_at = NULL, version = nextval('live_version')
+                UPDATE alert SET status = 'OPEN', claimed_by = NULL, claimed_at = NULL, version = nextval('live_version'),
+                                 changed_xid = pg_current_xact_id()
                 WHERE id = ? AND status = 'CLAIMED'
                 RETURNING %s
                 """.formatted(COLUMNS), AlertRepository::map, id);
@@ -101,7 +103,7 @@ public class AlertRepository {
     public AlertEntity markResolved(long id, String username, String note) {
         return jdbc.queryForObject("""
                 UPDATE alert SET status = 'RESOLVED', resolved_by = ?, resolved_at = now(), resolution_note = ?,
-                                 version = nextval('live_version')
+                                 version = nextval('live_version'), changed_xid = pg_current_xact_id()
                 WHERE id = ? AND status = 'CLAIMED'
                 RETURNING %s
                 """.formatted(COLUMNS), AlertRepository::map, username, note, id);
@@ -127,6 +129,20 @@ public class AlertRepository {
         sql.append(" ORDER BY id LIMIT ?");
         args.add(limit);
         return jdbc.query(sql.toString(), AlertRepository::map, args.toArray());
+    }
+
+    /** OPEN and CLAIMED alerts with an id greater than {@code afterId}, oldest first (live snapshot). */
+    public List<AlertEntity> findActivePage(long afterId, int limit) {
+        return jdbc.query("SELECT " + COLUMNS + """
+                 FROM alert WHERE status IN ('OPEN', 'CLAIMED') AND id > ? ORDER BY id LIMIT ?
+                """, AlertRepository::map, afterId, limit);
+    }
+
+    /** Alerts changed by transactions with ids in [fromXid, toXid); see AssetPositionRepository. */
+    public List<AlertEntity> findChangedBetween(String fromXid, String toXid) {
+        return jdbc.query("SELECT " + COLUMNS + """
+                 FROM alert WHERE changed_xid >= ?::xid8 AND changed_xid < ?::xid8 ORDER BY version
+                """, AlertRepository::map, fromXid, toXid);
     }
 
     public Map<AlertStatus, Long> countByStatus() {

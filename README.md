@@ -114,8 +114,20 @@ database, so an in-memory lock or cache in one instance protects nothing in the 
    row lock taken in `asset_id` order (no deadlocks between instances). Only a newer report moves it.
 4. Zones newly entered (RESTRICTED only) open an alert with an `OPENED` audit entry in the same transaction.
 
-**Live updates:** *pending* — change versions from a database sequence, polled by each instance and
-pushed to its own browsers over Server-Sent Events, so a client on either instance sees every change.
+**Live updates (Server-Sent Events, `GET /api/v1/live/stream`):**
+1. Every write to `asset_position` or `alert` stamps the row with its transaction id (`changed_xid`)
+   and a new `version` from the `live_version` sequence.
+2. Each instance polls the database every 250 ms. In one `REPEATABLE READ` read it takes the
+   snapshot's `xmin` (every transaction below it has finished) and reads the rows whose
+   `changed_xid` lies between the previous horizon and this one. A change therefore reaches the
+   browsers once, only after it has committed, whichever instance wrote it.
+   Polling "version greater than the last one seen" would lose a change whose transaction took its
+   version early but committed late; [ChangeFeedTest](backend/src/test/java/com/geofencealert/service/ChangeFeedTest.java)
+   holds such a transaction open and fails when the horizon is replaced by that naive one.
+3. Each browser has a bounded queue drained by its own virtual thread. A client that falls behind
+   is disconnected rather than slowing the others; it reconnects and reloads the snapshot.
+4. On connect or reconnect the console loads `GET /api/v1/live/assets` and `/live/alerts`, then
+   applies stream events, keeping the higher `version` for each asset or alert.
 
 ---
 
@@ -185,6 +197,11 @@ multi-part zones, impossible timestamps, conflicting duplicates and out-of-range
   transaction takes an id and commits after a client has already read past that id is not seen by
   that walk. A walk over a quiet system returns every alert exactly once (tested).
 - **Audit trail response** is capped at 1,000 entries per alert; the contract defines no paging for it.
+- **Live updates wait for the oldest open transaction.** A long-running transaction anywhere in the
+  database holds the horizon back, so live events pause (nothing is lost) until it finishes.
+  Ingest transactions are short; the runbook will say how to find a stuck one.
+- **Live endpoints are additions** to the supplied contract (`/api/v1/live/*`, `/api/v1/zones`),
+  used only by the console.
 
 *More to be added as the work continues.*
 

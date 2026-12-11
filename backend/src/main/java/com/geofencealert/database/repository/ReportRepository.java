@@ -3,7 +3,10 @@ package com.geofencealert.database.repository;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -82,6 +85,29 @@ public class ReportRepository {
             stored.put(entity.reportId(), entity);
         });
         return stored;
+    }
+
+    /**
+     * Stored reports of one asset, oldest observedAt first (ties by reportId), optionally within
+     * [from, to], at most {@code limit} rows. Served by index report_asset_observed_idx.
+     */
+    public List<ReportEntity> findTrack(String assetId, Instant from, Instant to, int limit) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT id, report_id, asset_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, received_at
+                FROM report WHERE asset_id = ?""");
+        List<Object> args = new ArrayList<>();
+        args.add(assetId);
+        if (from != null) {
+            sql.append(" AND observed_at >= ?");
+            args.add(OffsetDateTime.ofInstant(from, ZoneOffset.UTC));
+        }
+        if (to != null) {
+            sql.append(" AND observed_at <= ?");
+            args.add(OffsetDateTime.ofInstant(to, ZoneOffset.UTC));
+        }
+        sql.append(" ORDER BY observed_at, report_id LIMIT ?");
+        args.add(limit);
+        return jdbc.query(sql.toString(), (rs, n) -> map(rs), args.toArray());
     }
 
     static ReportEntity map(ResultSet rs) throws SQLException {

@@ -4,11 +4,13 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -69,6 +71,7 @@ public class AssetPositionRepository {
                         geom = ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326),
                         zone_ids = string_to_array(u.zones, ','),
                         version = nextval('live_version'),
+                        changed_xid = pg_current_xact_id(),
                         updated_at = now()
                     FROM unnest(?::text[], ?::text[], ?::timestamptz[], ?::float8[], ?::float8[],
                                 ?::text[], ?::float8[], ?::float8[], ?::text[], ?::text[])
@@ -87,6 +90,57 @@ public class AssetPositionRepository {
             ps.setArray(10, SqlArrays.text(con, sorted, u -> String.join(",", u.zoneIds())));
             return ps;
         });
+    }
+
+    private static final String COLUMNS = """
+            asset_id, report_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, zone_ids, version""";
+
+    /**
+     * Current positions inside one or two envelopes (two when the box crosses the 180 degree
+     * meridian), ordered by assetId, at most {@code limit} rows. {@code &&} uses the GiST index and
+     * includes points on the edge of the box.
+     *
+     * @param boxes each {minLon, minLat, maxLon, maxLat}
+     */
+    public List<AssetPositionEntity> findInBoxes(List<double[]> boxes, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS
+                + " FROM asset_position WHERE report_id IS NOT NULL AND (");
+        List<Object> args = new ArrayList<>();
+        for (int i = 0; i < boxes.size(); i++) {
+            sql.append(i == 0 ? "" : " OR ").append("geom && ST_MakeEnvelope(?, ?, ?, ?, 4326)");
+            for (double v : boxes.get(i)) {
+                args.add(v);
+            }
+        }
+        sql.append(") ORDER BY asset_id COLLATE \"C\" LIMIT ?");
+        args.add(limit);
+        return jdbc.query(sql.toString(), (rs, n) -> map(rs), args.toArray());
+    }
+
+    public Optional<AssetPositionEntity> findById(String assetId) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM asset_position WHERE asset_id = ? AND report_id IS NOT NULL",
+                (rs, n) -> map(rs), assetId).stream().findFirst();
+    }
+
+    /** All positioned assets in assetId order, after {@code afterAssetId} (exclusive), for the live snapshot. */
+    public List<AssetPositionEntity> findPageAfter(String afterAssetId, int limit) {
+        return jdbc.query("SELECT " + COLUMNS + """
+                 FROM asset_position
+                WHERE report_id IS NOT NULL AND asset_id COLLATE "C" > ?
+                ORDER BY asset_id COLLATE "C" LIMIT ?
+                """, (rs, n) -> map(rs), afterAssetId, limit);
+    }
+
+    /**
+     * Positions changed by transactions with ids in [fromXid, toXid). The caller passes the xmin of
+     * its own snapshot as {@code toXid}, so every such transaction has finished.
+     */
+    public List<AssetPositionEntity> findChangedBetween(String fromXid, String toXid) {
+        return jdbc.query("SELECT " + COLUMNS + """
+                 FROM asset_position
+                WHERE changed_xid >= ?::xid8 AND changed_xid < ?::xid8 AND report_id IS NOT NULL
+                ORDER BY version
+                """, (rs, n) -> map(rs), fromXid, toXid);
     }
 
     /** Number of assets with at least one stored report. */

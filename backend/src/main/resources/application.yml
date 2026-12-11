@@ -42,6 +42,12 @@ geofence:
     # become the current position and freeze the asset there for years).
     future-skew: ${INGEST_FUTURE_SKEW:PT5M}
     retry-attempts: 3
+  live:
+    poll-interval-ms: ${LIVE_POLL_INTERVAL_MS:250}
+    heartbeat-seconds: 15
+    stream-timeout: PT30M
+    client-queue: 256
+    instance-name: ${INSTANCE_NAME:${HOSTNAME:local}}
 
 # Actuator (health, metrics) on its own port. The load balancer only forwards the API port,
 # so these endpoints are reachable only from inside the environment.

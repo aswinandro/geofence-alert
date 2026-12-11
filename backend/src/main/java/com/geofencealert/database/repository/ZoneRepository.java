@@ -28,6 +28,12 @@ public class ZoneRepository {
                         ZoneClass.valueOf(rs.getString("zone_class"))));
     }
 
+    /** Each zone with its repaired geometry as GeoJSON text (6 decimals, about 0.1 m), ordered by zoneId. */
+    public List<String[]> findAllWithGeoJson() {
+        return jdbc.query("SELECT zone_id, ST_AsGeoJSON(geom, 6) FROM zone ORDER BY zone_id",
+                (rs, n) -> new String[] { rs.getString(1), rs.getString(2) });
+    }
+
     /**
      * For each report (same order), the ids of the zones of any class covering its position, sorted.
      * ST_Covers: a point on the boundary counts as inside.
