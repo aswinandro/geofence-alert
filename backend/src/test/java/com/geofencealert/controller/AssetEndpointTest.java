@@ -3,7 +3,9 @@ package com.geofencealert.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -135,6 +137,44 @@ class AssetEndpointTest extends PostgisTestBase {
                 Map.class), HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
         assertProblem(get("/api/v1/assets/" + asset + "/track?limit=0", OP1, Map.class), HttpStatus.BAD_REQUEST,
                 "VALIDATION_FAILED");
+        assertProblem(get("/api/v1/assets/" + asset + "/track?sourceType=satellite", OP1, Map.class),
+                HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+        assertProblem(get("/api/v1/assets/" + asset + "/track?sourceType=", OP1, Map.class),
+                HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+    }
+
+    /** A feed line with the given source ("null" in the JSON for null, absent for ABSENT). */
+    private static String lineWithSource(String reportId, String assetId, Instant at, String source) {
+        String sourceField = source == null ? ",\"source\":null"
+                : "ABSENT".equals(source) ? "" : ",\"source\":\"" + source + "\"";
+        return String.format(Locale.ROOT,
+                "{\"reportId\":\"%s\",\"assetId\":\"%s\",\"observedAt\":\"%s\",\"lat\":10.0,\"lon\":10.0%s}",
+                reportId, assetId, at, sourceField);
+    }
+
+    @Test
+    void cr1EveryTrackPointHasItsSourceTypeAndTheTrackFiltersByIt() {
+        String asset = newAssetId();
+        List<String> sources = Arrays.asList("SAT-2", "GND-4", "MOB-1", "XYZ-9", null, "ABSENT", "sat-2");
+        List<String> expected = List.of("SATELLITE", "GROUND", "MOBILE", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN");
+        List<String> lines = new java.util.ArrayList<>();
+        for (int i = 0; i < sources.size(); i++) {
+            lines.add(lineWithSource(newReportId(), asset, t0.plusSeconds(i), sources.get(i)));
+        }
+        assertThat(intOf(postBatch(ndjson(lines)), "accepted")).isEqualTo(sources.size());
+
+        List<Map> items = (List<Map>) get("/api/v1/assets/" + asset + "/track", OP1, Map.class).getBody().get("items");
+        assertThat(items).extracting(i -> i.get("sourceType")).containsExactlyElementsOf(expected);
+        // Stored, not only computed on the way out.
+        assertThat(jdbc.queryForList("SELECT source_type FROM report WHERE asset_id = ? ORDER BY observed_at",
+                String.class, asset)).containsExactlyElementsOf(expected);
+
+        List<Map> unknown = (List<Map>) get("/api/v1/assets/" + asset + "/track?sourceType=UNKNOWN", OP1, Map.class)
+                .getBody().get("items");
+        assertThat(unknown).hasSize(4).allSatisfy(i -> assertThat(i.get("sourceType")).isEqualTo("UNKNOWN"));
+        List<Map> ground = (List<Map>) get("/api/v1/assets/" + asset + "/track?sourceType=GROUND&from="
+                + t0 + "&limit=1", OP1, Map.class).getBody().get("items");
+        assertThat(ground).extracting(i -> i.get("source")).containsExactly("GND-4");
     }
 
     @Test

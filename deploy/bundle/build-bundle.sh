@@ -2,9 +2,10 @@
 # Builds the offline delivery bundle: every container image for the given versions
 # (docker save), the compose file, its configuration, INSTALL.md and the runbook.
 #
-#   deploy/bundle/build-bundle.sh 1.0.0 1.1.0           each version built from git tag v<version>
-#   deploy/bundle/build-bundle.sh --worktree 1.1.0      current working tree, labelled 1.1.0
-#                                                       (for testing before the tag exists)
+#   deploy/bundle/build-bundle.sh 1.0.0 1.1.0             each version built from git tag v<version>
+#   deploy/bundle/build-bundle.sh --worktree 1.0.0 1.1.0  the last version from the working tree
+#                                                         (testing before its tag exists), the
+#                                                         others from their tags
 #
 # The last version listed is the default in the bundle's .env. Output:
 #   deploy/bundle/out/geofence-alert-bundle.tar.gz and .sha256
@@ -41,7 +42,7 @@ trap 'rm -rf "$work"' EXIT
 
 images=()
 for v in "${versions[@]}"; do
-  if $worktree; then
+  if $worktree && [[ "$v" == "$latest" ]]; then
     src="$ROOT"
     echo "==> $v from the working tree"
   else
@@ -57,7 +58,8 @@ for v in "${versions[@]}"; do
     -t "geofence-alert-console:$v" "$src/frontend"
   images+=("geofence-alert-backend:$v" "geofence-alert-console:$v")
   # Each version's compose topology and env file travel with the bundle.
-  printf 'BACKEND_1_VERSION=%s\nBACKEND_2_VERSION=%s\nCONSOLE_VERSION=%s\n' "$v" "$v" "$v" > "$work/versions-$v.env"
+  printf 'BACKEND_1_VERSION=%s\nBACKEND_2_VERSION=%s\nCONSOLE_1_VERSION=%s\nCONSOLE_2_VERSION=%s\n' \
+    "$v" "$v" "$v" "$v" > "$work/versions-$v.env"
 done
 
 echo "==> third-party images ($PLATFORM)"
@@ -80,6 +82,11 @@ cp "$src_latest/deploy/bundle/compose.yaml" "$STAGE/"
 cp "$src_latest/deploy/bundle/config/lb.conf" "$STAGE/config/"
 cp "$src_latest/INSTALL.md" "$STAGE/"
 cp "$src_latest/docs/RUNBOOK.md" "$STAGE/"
+# Operator SQL scripts of schema changes (CR-1: status, backfill, contract, rollback).
+if [[ -d "$src_latest/backend/src/main/resources/db/operations" ]]; then
+  mkdir -p "$STAGE/sql"
+  cp "$src_latest"/backend/src/main/resources/db/operations/*.sql "$STAGE/sql/"
+fi
 cp "$work"/versions-*.env "$STAGE/"
 cp "$work/versions-$latest.env" "$STAGE/.env"
 cat > "$STAGE/secrets/README.txt" <<'EOF'

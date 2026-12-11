@@ -29,12 +29,17 @@ export interface AssetPosition {
   source?: string | null;
 }
 
+/** CR-1 (API 1.1.0): the kind of sensor, derived from source by the server. */
+export type SourceType = 'SATELLITE' | 'GROUND' | 'MOBILE' | 'UNKNOWN';
+
 export interface TrackPoint {
   reportId: string;
   observedAt: string;
   lat: number;
   lon: number;
   source?: string | null;
+  /** Always present from a 1.1.0 server; absent from a 1.0.0 one during a rolling upgrade. */
+  sourceType?: SourceType;
 }
 
 export type AlertStatus = 'OPEN' | 'CLAIMED' | 'RESOLVED';
@@ -92,6 +97,8 @@ export interface Problem {
 export interface LiveAsset extends AssetPosition {
   zoneIds: string[];
   version: number;
+  /** Since 1.1.0; absent from a 1.0.0 server. */
+  sourceType?: SourceType;
 }
 
 /** An alert on the live stream or in the live snapshot: Alert plus change version. */

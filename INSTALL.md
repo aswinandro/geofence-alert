@@ -2,8 +2,8 @@
 
 The delivery is one file, `geofence-alert-bundle.tar.gz`, and its checksum file
 `geofence-alert-bundle.tar.gz.sha256`. It contains every container image (`images.tar`),
-the compose file, the load balancer configuration, this guide and the runbook. Nothing is
-built or downloaded on the target machine.
+the compose file, the load balancer configuration, the database operation scripts (`sql/`),
+this guide and the runbook. Nothing is built or downloaded on the target machine.
 
 **Target machine:** Linux x86_64, 2 CPU cores, 6 GB memory, 20 GB disk, Docker Engine with the
 Compose plugin. The commands below use only `docker`, `docker compose`, `tar`, `gzip`, `cat`
@@ -36,7 +36,7 @@ starts and upgrades reuse them.
 
 Run the commands from the directory that holds the two bundle files.
 
-## (a) Start the latest version (1.0.0 in this bundle) on an empty database
+## (a) Start the latest version (1.1.0 in this bundle) on an empty database
 
 ```sh
 sha256sum -c geofence-alert-bundle.tar.gz.sha256
@@ -64,7 +64,65 @@ docker compose -f geofence-alert/compose.yaml --env-file geofence-alert/versions
 
 ## (c) Upgrade a running 1.0.0 to 1.1.0, one instance at a time
 
-*pending*: delivered with version 1.1.0 and matching `docs/CR-1.md`.
+Version 1.1.0 adds a source type to every stored report (change record `CR-1.md` in the
+repository, `docs/CR-1.md`). The steps below are the steps of the change record, in the same
+order. Traffic keeps flowing throughout: while one backend restarts, the load balancer sends
+every request to the other one. Run the commands in the directory that holds the running
+installation's `geofence-alert/` directory, and the new bundle files.
+
+```sh
+# 0. Unpack the 1.1.0 bundle over the running installation and load its images. Running
+#    containers are not touched; secrets/users.json and the data are kept.
+sha256sum -c geofence-alert-bundle.tar.gz.sha256
+tar -xzf geofence-alert-bundle.tar.gz
+docker load -i geofence-alert/images.tar
+cd geofence-alert
+
+# 1. Expand: backend-1 on 1.1.0. At start-up it adds the nullable column, its CHECK
+#    (not yet validated) and the trigger (migration V6), then becomes healthy.
+docker compose --env-file versions-1.1.0.env up -d --no-deps --wait backend-1
+docker compose exec -T db psql -U geofence -d geofence < sql/cr1-status.sql
+
+# 2. backend-2 on 1.1.0, then the two console instances.
+docker compose --env-file versions-1.1.0.env up -d --no-deps --wait backend-2
+docker compose --env-file versions-1.1.0.env up -d --no-deps --wait console-1
+docker compose --env-file versions-1.1.0.env up -d --no-deps --wait console-2
+
+# 3. Backfill the reports stored before step 1 (resumable; see "Stopping" below).
+docker compose exec -T db psql -U geofence -d geofence < sql/cr1-backfill.sql
+
+# 4. Contract: validate and make the column NOT NULL.
+docker compose exec -T db psql -U geofence -d geofence < sql/cr1-contract.sql
+docker compose exec -T db psql -U geofence -d geofence < sql/cr1-status.sql
+```
+
+`--no-deps --wait <service>` replaces exactly one container and returns when it is healthy;
+nothing else is restarted. Check after each step: `cr1-status.sql` shows the applied
+migrations, the column state, the backfill progress and which version each connected backend
+runs. The upgrade is complete when it shows `source_type_not_null = t`, `check_validated = t`
+and backfill `percent = 100`.
+
+**Stopping and rolling back.** Every step can be stopped, and 1.0.0 runs correctly at every
+step, including after step 4:
+
+- During the backfill: press Ctrl-C. Completed batches are kept; running step 3 again continues.
+- Back to 1.0.0, one instance at a time (consoles first):
+
+  ```sh
+  docker compose --env-file versions-1.0.0.env up -d --no-deps --wait console-2
+  docker compose --env-file versions-1.0.0.env up -d --no-deps --wait console-1
+  docker compose --env-file versions-1.0.0.env up -d --no-deps --wait backend-2
+  docker compose --env-file versions-1.0.0.env up -d --no-deps --wait backend-1
+  cat versions-1.0.0.env > .env
+  ```
+
+  The last command makes 1.0.0 the default for later `docker compose up -d`.
+- Optionally, after both backends run 1.0.0, return the schema to the 1.0.0 shape
+  (it refuses to run while a 1.1.0 backend is connected):
+
+  ```sh
+  docker compose exec -T db psql -U geofence -d geofence < sql/cr1-rollback.sql
+  ```
 
 ## Everyday commands
 
@@ -88,10 +146,13 @@ Diagnosis (slow ingest, console not updating, a claim that hangs): see `RUNBOOK.
 | `secrets` | postgis (one-shot) | generates the database password and token key on first start |
 | `db` | `postgis/postgis:16-3.4` | PostgreSQL 16 + PostGIS; data in volume `geofence-alert_db-data` |
 | `backend-1`, `backend-2` | `geofence-alert-backend:<version>` | API, ingest, live updates |
-| `console` | `geofence-alert-console:<version>` | static console files |
+| `console-1`, `console-2` | `geofence-alert-console:<version>` | static console files |
 | `lb` | `nginxinc/nginx-unprivileged:1.28.1-alpine` | load balancer; the only published port |
 
 No container is privileged, uses the host network, adds capabilities or mounts the Docker
-socket. Backends, console and load balancer run as non-root users with read-only file systems
+socket. Database, backends and consoles are only on `geofence-alert_internal`, a Docker network
+with no route out of the host (subnet `10.89.42.0/24`; if it overlaps a site network, change it
+in `compose.yaml` and `config/lb.conf`); the load balancer also joins `geofence-alert_edge`
+for its published port. Backends, console and load balancer run as non-root users with read-only file systems
 and all capabilities dropped. The only host files mounted are `secrets/users.json` and
 `config/lb.conf`, both inside the bundle directory.

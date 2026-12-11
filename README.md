@@ -11,7 +11,7 @@ It is delivered as an offline bundle that runs with no internet connection.
 | Backend | Java 21, Spring Boot 3, Maven, JdbcTemplate, Flyway |
 | Database | PostgreSQL 16 + PostGIS |
 | Frontend | React 18, TypeScript (strict), MapLibre GL (no remote tiles, fonts or glyphs) |
-| Runtime | Docker Compose: PostgreSQL, 2 backend instances, nginx (load balancer + console), linux/amd64 |
+| Runtime | Docker Compose: PostgreSQL, 2 backend instances, 2 console instances, nginx load balancer, linux/amd64 |
 
 > **Status:** in progress. Sections marked *pending* will be filled with real
 > measurements and results as each part is completed. Nothing in this file is
@@ -64,11 +64,16 @@ frontend/                      React + TypeScript console (Vite)
   src/auth/, src/shell/        sign-in and session; layout and connection state
 deploy/
   dev/              local development database (compose)
-  bundle/           delivery: compose.yaml (db, 2 backends, lb, console), config/lb.conf,
-                    build-bundle.sh (images + compose + INSTALL.md -> one .tar.gz)
+  bundle/           delivery: compose.yaml (db, 2 backends, 2 consoles, lb), config/lb.conf,
+                    build-bundle.sh (images + compose + INSTALL.md + sql/ -> one .tar.gz)
 data/               supplied reference data: zones.geojson, replay.py
+backend/src/main/resources/db/
+  migration/        Flyway migrations V1..V6 (V6: CR-1 expand)
+  operations/       operator SQL for CR-1: status, backfill, contract, rollback (bundle: sql/)
 docs/
-  api/openapi.yaml  the API contract
+  api/openapi.yaml  the API contract (1.1.0)
+  CR-1.md           change record for 1.1.0 (source type)
+  RUNBOOK.md        diagnosis: slow ingest, console not updating, claim that hangs
 ```
 
 ---
@@ -103,7 +108,7 @@ npm run dev                                         # http://localhost:5173
 
 # Offline bundle (images for linux/amd64 + compose + config + INSTALL.md + RUNBOOK.md)
 deploy/bundle/build-bundle.sh 1.0.0 1.1.0          # each version built from its git tag
-deploy/bundle/build-bundle.sh --worktree 1.0.0     # from the working tree, before tagging
+deploy/bundle/build-bundle.sh --worktree 1.0.0 1.1.0   # last version from the working tree (before its tag)
 # -> deploy/bundle/out/geofence-alert-bundle.tar.gz (+ .sha256); install with INSTALL.md
 ```
 
@@ -121,14 +126,19 @@ Passwords are hashed with BCrypt when loaded. See INSTALL.md for the location.
  replay / feed ──► lb :8080 ────┤                ├──► PostgreSQL + PostGIS
  browser ◄── console + SSE ─────┤                │    (single source of truth)
                                 ├──► backend-2 ──┘
-                                └──► console (static files)
+                                └──► console-1, console-2 (static files)
 ```
 
 **Delivery topology** ([deploy/bundle/compose.yaml](deploy/bundle/compose.yaml)): `lb` (stock
 nginx, the only published port) routes `/api` and `/health` to the two backends and everything
-else to `console`. The console has its own container, so upgrading it never restarts the load
-balancer. The load balancer re-resolves backend names every 5 s, so a recreated container is
-found again. A refused connection is retried on the other instance. A batch may also be retried
+else to the two console instances. Consoles have their own containers, so upgrading them never
+restarts the load balancer, and there are two so that one serves while the other is replaced.
+Everything except the published port is on an `internal` Docker network with no route out of
+the host. Backends and consoles have fixed addresses there, and the load balancer uses those
+addresses, not names. A recreated container comes back at the same address, and no DNS lookup
+can leave the host while a name is briefly missing. A refused connection is retried on the
+other instance; during a console upgrade a build file missing on one version (404) is fetched
+from the other. A batch may also be retried
 after it was sent, because R1 makes a repeat harmless. On SIGTERM a backend closes its live
 streams first (consoles reconnect to the other instance), then finishes in-flight requests.
 
@@ -206,6 +216,9 @@ geometry.
 | 6 | Live updates by commit-horizon polling of the database, pushed over SSE | LISTEN/NOTIFY (payload limits, lost while a listener reconnects, PostgreSQL-only); a message broker (one more service to deliver and run offline) |
 | 7 | Load balancer, console and backends in separate containers; stock nginx with a mounted config | One nginx for both: a console upgrade would restart the load balancer and fail requests |
 | 8 | Database password and token key generated on first start into a Docker volume | Shipped in the bundle (same secret at every site); typed by the operator (not repeatable, breaks the five-command install) |
+| 9 | Load balancer reaches backends and consoles by fixed address on an internal network | Docker DNS names re-resolved by nginx: found by the upgrade rehearsal, while a container was being replaced its name was forwarded to the host's DNS, which answered with a public address; nginx tried it and a request failed |
+| 10 | CR-1 as expand, backfill, contract: nullable column + `CHECK … NOT VALID` + trigger for 1.0.0 writers; batched resumable backfill; `VALIDATE` then `SET NOT NULL` without a scan ([docs/CR-1.md](docs/CR-1.md)) | `ADD COLUMN … GENERATED … STORED` or `NOT NULL`: rewrite or scan 500 M rows under an exclusive lock; `DEFAULT 'UNKNOWN'`: wrong values until backfilled and no way to tell which rows are done |
+| 11 | No index for `?sourceType=`: the filter applies to one asset's rows found by `(asset_id, observed_at)` | A new index on 500 M rows: tens of GB and slower inserts for a filter on an already narrow result; can be added `CONCURRENTLY` if measurements call for it |
 
 *More detail and any further decisions will be added as they are made.*
 
@@ -225,6 +238,10 @@ multi-part zones, impossible timestamps, conflicting duplicates and out-of-range
 |---|---|---|
 | Ingest throughput (target ≥ 2,000 lines/s) | **14,257 lines/s**: whole feed, 225,748 lines in 15.8 s; 0 HTTP errors, 0 retries | Offline bundle installed per INSTALL.md on a Windows laptop (Docker Desktop, so not the 2-core target); `replay.py --speed max` (4 connections, 250-line batches) through the load balancer. To be repeated on a 2-CPU limit. |
 | Rolling restart under load | **0 failed requests**: backend-1 then backend-2 restarted during the replay; 451 concurrent API reads all succeeded; the live stream moved between instances | Same run; `docker compose restart backend-1`, wait for healthy, then `backend-2` |
+| CR-1 upgrade 1.0.0 → 1.1.0 under traffic | **0 failed requests** of 6,949 (447 ingest batches, 5,524 API reads, 978 console page loads) in 113 s; backfill of 261,569 rows 9.0 s; NOT NULL set without a scan | Bundle installed as 1.0.0 per INSTALL.md (b), full feed preloaded, then steady traffic at 1,000 new reports/s plus API reads (including the track with `?sourceType=`), console page loads and a live stream, no client retries; INSTALL.md (c) run verbatim. Same laptop |
+| CR-1 rollback and repeat under traffic | **0 failed requests** of 9,348 in 160 s: consoles and backends back to 1.0.0, schema rollback, then the full upgrade again | Same site, same traffic, INSTALL.md (c) "Back to 1.0.0" then (c) again |
+| CR-1 migration under concurrent writers | **0 failed statements** of about 4,300 writes and 1,000 reads from 1.0.0 and 1.1.0 writers across expand, backfill, contract, rollback, re-expand; longest statement 16–210 ms across runs | `Cr1MigrationTest` (Testcontainers); details in [docs/CR-1.md](docs/CR-1.md) |
+| CR-1 backfill rate | **≈ 14,000 rows/s** at the default throttle (5 M rows in 357 s; VALIDATE 9.5 s) → about 10 h for 500 M rows | 5 M synthetic rows, database container limited to 2 CPUs / 2 GB, bundle settings |
 | Viewport query p95 (target ≤ 100 ms) | *pending* | |
 | Query plans | *pending* | |
 | Frontend profile (target: no task > 200 ms) | *pending* | |
@@ -277,6 +294,14 @@ everything the build fetches has to exist there first.
   older resolved alerts are in the API (`GET /api/v1/alerts?status=RESOLVED`), not in the panel.
 - **Recent track** in the asset detail is the last 30 minutes of event time, first 500 reports,
   then extended live; a late report older than the newest point appears after "Reload track".
+- **Topology changed after the `v1.0.0` tag.** The first upgrade rehearsal failed 3 requests:
+  nginx re-resolved a backend name while its container was being replaced and got an address
+  from the host's DNS, and the single console container could not be replaced without a gap.
+  The bundle's compose file and load balancer configuration (shared by both versions) now use
+  an internal network with fixed addresses and two console instances; the rehearsals above ran
+  on that topology. A site that had installed the bundle built at the `v1.0.0` tag would adopt
+  it once, in a planned restart of the load balancer and console, before the zero-downtime
+  upgrade.
 - **Live endpoints are additions** to the supplied contract (`/api/v1/live/*`, `/api/v1/zones`),
   used only by the console.
 

@@ -48,6 +48,11 @@ public abstract class PostgisTestBase {
         POSTGIS.start();
     }
 
+    /** The shared database container (for tests that need their own database in it). */
+    protected static PostgreSQLContainer<?> postgis() {
+        return POSTGIS;
+    }
+
     public static final String FEED = "feed";
     public static final String SUPERVISOR = "sup01";
     public static final String OP1 = "op01";

@@ -13,6 +13,7 @@ import com.geofencealert.database.entity.AssetPositionEntity;
 import com.geofencealert.database.entity.ReportEntity;
 import com.geofencealert.database.repository.AssetPositionRepository;
 import com.geofencealert.database.repository.ReportRepository;
+import com.geofencealert.domain.SourceType;
 import com.geofencealert.dto.response.AssetPositionResponse;
 import com.geofencealert.dto.response.BoundedListResponse;
 import com.geofencealert.dto.response.TrackPointResponse;
@@ -54,19 +55,30 @@ public class AssetQueryService {
                 .orElseThrow(() -> ApiException.notFound("No asset with this id"));
     }
 
-    /** Stored reports of one asset, oldest observedAt first, optionally within [from, to]. */
+    /**
+     * Stored reports of one asset, oldest observedAt first, optionally within [from, to] and of
+     * one source type (CR-1).
+     */
     @Transactional(readOnly = true)
-    public BoundedListResponse<TrackPointResponse> track(String assetId, String from, String to, Integer limit) {
+    public BoundedListResponse<TrackPointResponse> track(String assetId, String from, String to, String sourceType,
+            Integer limit) {
         int size = Paging.limit(limit, DEFAULT_TRACK_LIMIT, MAX_TRACK_LIMIT);
         Instant fromInstant = parseInstant("from", from);
         Instant toInstant = parseInstant("to", to);
         if (fromInstant != null && toInstant != null && fromInstant.isAfter(toInstant)) {
             throw ApiException.validation("from must not be after to");
         }
+        SourceType type = null;
+        if (sourceType != null) {
+            type = SourceType.parse(sourceType);
+            if (type == null) {
+                throw ApiException.validation("sourceType must be one of SATELLITE, GROUND, MOBILE, UNKNOWN");
+            }
+        }
         if (positions.findById(assetId).isEmpty()) {
             throw ApiException.notFound("No asset with this id");
         }
-        List<ReportEntity> rows = reports.findTrack(assetId, fromInstant, toInstant, size + 1);
+        List<ReportEntity> rows = reports.findTrack(assetId, fromInstant, toInstant, type, size + 1);
         boolean truncated = rows.size() > size;
         List<ReportEntity> page = truncated ? rows.subList(0, size) : rows;
         return new BoundedListResponse<>(page.stream().map(TrackPointResponse::from).toList(), truncated);

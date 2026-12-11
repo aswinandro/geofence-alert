@@ -38,7 +38,8 @@ public class AssetController {
     public BoundedListResponse<TrackPointResponse> track(@PathVariable String assetId,
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to,
+            @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) Integer limit) {
-        return assets.track(assetId, from, to, limit);
+        return assets.track(assetId, from, to, sourceType, limit);
     }
 }

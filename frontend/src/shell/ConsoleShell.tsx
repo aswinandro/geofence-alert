@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../api/client';
-import type { LiveAlert, LiveAsset, User, ZoneCollection, ZoneFeature } from '../api/types';
+import type { LiveAlert, LiveAsset, SourceType, User, ZoneCollection, ZoneFeature } from '../api/types';
 import { AlertPanel } from '../alerts/AlertPanel';
 import { AssetDetail } from '../assets/AssetDetail';
 import { useAssetTrack } from '../assets/useAssetTrack';
@@ -40,6 +40,7 @@ export function ConsoleShell({ user }: { user: User }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [focusSeq, setFocusSeq] = useState(0);
   const [trackSeq, setTrackSeq] = useState(0);
+  const [trackSourceType, setTrackSourceType] = useState<SourceType | null>(null);
   const [tab, setTab] = useState<Tab>('alerts');
 
   const zonesById = useMemo(() => new Map(zones.map((z) => [z.id, z])), [zones]);
@@ -105,7 +106,7 @@ export function ConsoleShell({ user }: { user: User }) {
     return () => clearTimeout(timer);
   }, []);
 
-  const track = useAssetTrack(selected, stores.assets, trackSeq);
+  const track = useAssetTrack(selected, stores.assets, trackSeq, trackSourceType);
   const trackPositions = useMemo<Position[] | null>(
     () => (selected ? track.points.map((p): Position => [p.lon, p.lat]) : null),
     [selected, track.points],
@@ -162,6 +163,8 @@ export function ConsoleShell({ user }: { user: User }) {
               zonesById={zonesById}
               track={track}
               onReloadTrack={() => setTrackSeq((n) => n + 1)}
+              trackSourceType={trackSourceType}
+              onTrackSourceTypeChange={setTrackSourceType}
               onClose={() => setSelected(null)}
             />
           ) : null}
