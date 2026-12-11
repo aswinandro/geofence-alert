@@ -1,12 +1,16 @@
 package com.geofencealert.service;
 
+import java.util.Map;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.geofencealert.database.entity.IngestTotalsEntity;
+import com.geofencealert.database.repository.AlertRepository;
 import com.geofencealert.database.repository.AssetPositionRepository;
 import com.geofencealert.database.repository.IngestCounterRepository;
+import com.geofencealert.domain.AlertStatus;
 import com.geofencealert.dto.response.StatsResponse;
 
 /** Running totals for GET /api/v1/stats, read from the database so both instances agree. */
@@ -15,10 +19,12 @@ public class StatsService {
 
     private final IngestCounterRepository counters;
     private final AssetPositionRepository positions;
+    private final AlertRepository alerts;
 
-    public StatsService(IngestCounterRepository counters, AssetPositionRepository positions) {
+    public StatsService(IngestCounterRepository counters, AssetPositionRepository positions, AlertRepository alerts) {
         this.counters = counters;
         this.positions = positions;
+        this.alerts = alerts;
     }
 
     /** One repeatable-read transaction, so all the numbers come from the same snapshot. */
@@ -26,9 +32,10 @@ public class StatsService {
     public StatsResponse current() {
         IngestTotalsEntity totals = counters.totals();
         long assets = positions.countWithPosition();
-        // Alerts are introduced with the alert workflow; until then there are none.
-        StatsResponse.AlertCounts alerts = new StatsResponse.AlertCounts(0, 0, 0);
+        Map<AlertStatus, Long> byStatus = alerts.countByStatus();
+        StatsResponse.AlertCounts alertCounts = new StatsResponse.AlertCounts(byStatus.get(AlertStatus.OPEN),
+                byStatus.get(AlertStatus.CLAIMED), byStatus.get(AlertStatus.RESOLVED));
         return new StatsResponse(totals.received(), totals.accepted(), totals.duplicates(), totals.rejected(),
-                assets, alerts);
+                assets, alertCounts);
     }
 }

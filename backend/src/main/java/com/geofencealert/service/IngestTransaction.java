@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.geofencealert.database.entity.AssetPositionEntity;
 import com.geofencealert.database.entity.ReportEntity;
+import com.geofencealert.database.repository.AlertRepository;
 import com.geofencealert.database.repository.AssetPositionRepository;
 import com.geofencealert.database.repository.IngestCounterRepository;
 import com.geofencealert.database.repository.RejectedLineRepository;
@@ -36,8 +37,11 @@ public class IngestTransaction {
      * @param acceptedIds  reportIds stored by this batch
      * @param conflicting  duplicates whose stored report has different content (same id, other data)
      * @param entries      restricted-zone entries caused by this batch, in event-time order per asset
+     * @param alertsOpened alerts opened by those entries (an entry raises nothing while an alert
+     *                     for that asset and zone is still OPEN or CLAIMED)
      */
-    public record Outcome(Set<String> acceptedIds, List<String> conflicting, List<ZoneEntry> entries) {
+    public record Outcome(Set<String> acceptedIds, List<String> conflicting, List<ZoneEntry> entries,
+            int alertsOpened) {
     }
 
     private final ReportRepository reports;
@@ -45,15 +49,18 @@ public class IngestTransaction {
     private final ZoneRepository zoneRepository;
     private final RejectedLineRepository rejectedLines;
     private final IngestCounterRepository counters;
+    private final AlertRepository alerts;
     private final ZoneCatalog zones;
 
     public IngestTransaction(ReportRepository reports, AssetPositionRepository positions, ZoneRepository zoneRepository,
-            RejectedLineRepository rejectedLines, IngestCounterRepository counters, ZoneCatalog zones) {
+            RejectedLineRepository rejectedLines, IngestCounterRepository counters, AlertRepository alerts,
+            ZoneCatalog zones) {
         this.reports = reports;
         this.positions = positions;
         this.zoneRepository = zoneRepository;
         this.rejectedLines = rejectedLines;
         this.counters = counters;
+        this.alerts = alerts;
         this.zones = zones;
     }
 
@@ -75,8 +82,25 @@ public class IngestTransaction {
 
         List<ZoneEntry> entries = accepted.isEmpty() ? List.of() : moveCurrentPositions(accepted);
 
+        // Alert rule: each entry into a restricted zone opens an alert, with its OPENED audit entry,
+        // unless one is already OPEN or CLAIMED for that asset and zone (R3). Same transaction as the
+        // position change, so a report never moves a position without raising its alert, or the reverse.
+        int alertsOpened = alerts.openForEntries(firstEntryPerAssetAndZone(entries));
+
         counters.add(received, accepted.size(), valid.size() - accepted.size() + repeatsInBatch, rejected.size());
-        return new Outcome(acceptedIds, conflicting, entries);
+        return new Outcome(acceptedIds, conflicting, entries, alertsOpened);
+    }
+
+    /**
+     * Within one batch an asset can enter the same zone twice (in, out, in). The first entry opens
+     * the alert; the later one would only meet that alert while it is still open, so it is dropped.
+     */
+    private static List<ZoneEntry> firstEntryPerAssetAndZone(List<ZoneEntry> entries) {
+        Map<String, ZoneEntry> first = new LinkedHashMap<>();
+        for (ZoneEntry entry : entries) {
+            first.putIfAbsent(entry.assetId() + "\u0000" + entry.zoneId(), entry);
+        }
+        return new ArrayList<>(first.values());
     }
 
     /**

@@ -89,6 +89,7 @@ public class IngestService {
         IngestTransaction.Outcome outcome = applyWithRetry(reports, rejected, lines.size(), repeatsInBatch);
         conflicting.addAll(outcome.conflicting());
 
+        metrics.counter("alerts.opened").increment(outcome.alertsOpened());
         int accepted = outcome.acceptedIds().size();
         int duplicates = reports.size() - accepted + repeatsInBatch;
         record(accepted, duplicates, rejected, conflicting);

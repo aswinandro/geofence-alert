@@ -125,9 +125,9 @@ pushed to its own browsers over Server-Sent Events, so a client on either instan
 |---|---|---|
 | R1 Exactly-once effect | Unique `report_id`; `INSERT … ON CONFLICT DO NOTHING RETURNING`; only returned rows drive position and alerts | [R1ExactlyOnceTest](backend/src/test/java/com/geofencealert/rules/R1ExactlyOnceTest.java): same batch twice, same batch on 8 connections at once, conflicting duplicate, repeat inside one request |
 | R2 Event-time order | One position row per asset, locked in `asset_id` order; moved only by a newer report (equal `observedAt`: greater `reportId` wins); newer reports applied in event-time order | [R2EventTimeOrderTest](backend/src/test/java/com/geofencealert/rules/R2EventTimeOrderTest.java): late report, tie-break in both orders, 600 shuffled reports on 8 parallel connections. Verified to fail when the newer-than check is removed |
-| R3 One active alert | Partial unique index on `(asset_id, zone_id) WHERE status IN ('OPEN','CLAIMED')` | *pending* |
-| R4 One owner | Conditional update `… WHERE status = 'OPEN'`; zero rows updated means the race was lost | *pending* |
-| R5 Audit trail | Audit insert in the same service-layer transaction as the state change; audit table is append-only | *pending* |
+| R3 One active alert | Partial unique index on `(asset_id, zone_id) WHERE status IN ('OPEN','CLAIMED')`; alerts opened with `ON CONFLICT … DO NOTHING` in the ingest transaction | [R3OneActiveAlertTest](backend/src/test/java/com/geofencealert/rules/R3OneActiveAlertTest.java): re-entry while open/claimed, new alert after resolve, direct insert refused by the database, in/out batches in parallel. [AlertRuleTest](backend/src/test/java/com/geofencealert/rules/AlertRuleTest.java) covers the alert rule (overlap, hole, multi-part, 180° meridian, advisory, late and redelivered reports). Verified to fail when the index is weakened |
+| R4 One owner | Conditional update `… WHERE id = ? AND status = 'OPEN'`: PostgreSQL re-checks the condition after waiting for a concurrent claim, so the losers update zero rows and get 409 `ALERT_ALREADY_CLAIMED` with `claimedBy` | [R4OneOwnerTest](backend/src/test/java/com/geofencealert/rules/R4OneOwnerTest.java): 10 operators claim at once (repeated 3 times), owner repeat, release racing claims. Verified to fail when the `status = 'OPEN'` guard is removed |
+| R5 Audit trail | Audit entry written in the same `@Transactional` service method as the change; OPENED written in the same SQL statement that opens the alert; a trigger makes `alert_audit` append-only | [R5AuditTrailTest](backend/src/test/java/com/geofencealert/rules/R5AuditTrailTest.java): full lifecycle in order, no entry for refused or repeated commands, **a forced audit failure rolls the claim back**, UPDATE/DELETE refused |
 | R6 Bad input isolated | Per-line validation before any database work; rejected lines stored with raw text, code, reason, time and request id; listed by `GET /api/v1/rejections` | [R6BadInputIsolatedTest](backend/src/test/java/com/geofencealert/rules/R6BadInputIsolatedTest.java) (mixed batch, all-bad batch, bad and good batches in parallel, inspection API) and [ReportParserTest](backend/src/test/java/com/geofencealert/service/ReportParserTest.java) (every validity rule) |
 
 ---
@@ -181,7 +181,12 @@ multi-part zones, impossible timestamps, conflicting duplicates and out-of-range
 
 ## 9. Limitations and incomplete areas
 
-*pending*
+- **Alert paging while alerts are being opened.** Pages follow the alert id. An alert whose
+  transaction takes an id and commits after a client has already read past that id is not seen by
+  that walk. A walk over a quiet system returns every alert exactly once (tested).
+- **Audit trail response** is capped at 1,000 entries per alert; the contract defines no paging for it.
+
+*More to be added as the work continues.*
 
 ---
 
