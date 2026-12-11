@@ -1,5 +1,4 @@
-# --- Private material: never commit ---
-# Assessment brief and personal study notes must not be published.
+
 docs/instructions/
 docs/study/
 *.pdf
@@ -36,7 +35,7 @@ coverage/
 npm-debug.log*
 
 # --- Offline bundle output (built by script, attached to the release, not committed) ---
-bundle/out/
+deploy/bundle/out/
 *.tar
 *.tar.gz
 !docs/**/*.tar.gz

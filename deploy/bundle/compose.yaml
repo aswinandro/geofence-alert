@@ -1,0 +1,163 @@
+# Delivery topology: database, two backend instances, load balancer, console.
+# Only the load balancer publishes a port (8080). Images are loaded from the bundle
+# (pull_policy: never): nothing is pulled or built on the target machine.
+#
+# Image versions come from .env (or --env-file versions-<v>.env). Each backend has its own
+# variable so the instances can be upgraded one at a time.
+#
+# Secrets:
+#   secrets/users.json            supplied by the site (see INSTALL.md), mounted read-only
+#   db_password, jwt_key          generated on first start into the generated-secrets volume;
+#                                 never in an image, the repository or the bundle
+name: geofence-alert
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "5"
+  restart: unless-stopped
+  pull_policy: never
+
+x-backend: &backend
+  <<: *hardening
+  environment:
+    DB_URL: jdbc:postgresql://db:5432/geofence
+    DB_USER: geofence
+    DB_POOL_SIZE: "10"
+    SECRETS_DIR: /run/secrets/generated
+    JWT_SECRET_FILE: /run/secrets/generated/jwt_key
+    USERS_FILE: /run/secrets/users.json
+    TOKEN_TTL: ${TOKEN_TTL:-PT12H}
+  volumes:
+    - generated-secrets:/run/secrets/generated:ro
+    - type: bind
+      source: ./secrets/users.json
+      target: /run/secrets/users.json
+      read_only: true
+      bind:
+        create_host_path: false
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  mem_limit: 1g
+  stop_grace_period: 30s
+  depends_on:
+    db:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/actuator/health/readiness"]
+    interval: 5s
+    timeout: 3s
+    start_period: 60s
+    retries: 3
+
+services:
+  # One-shot: creates the database password and the token signing key on first start.
+  # Existing values are kept, so restarts and upgrades never change them.
+  secrets:
+    image: postgis/postgis:16-3.4
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        umask 0222
+        gen() {
+          [ -s "/out/$$1" ] && return 0
+          head -c "$$2" /dev/urandom | base64 | tr -d '\n/+=' > "/out/$$1.tmp"
+          mv "/out/$$1.tmp" "/out/$$1"
+          echo "generated $$1"
+        }
+        gen db_password 32
+        gen jwt_key 48
+    volumes:
+      - generated-secrets:/out
+    restart: "no"
+
+  db:
+    <<: *hardening
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: geofence
+      POSTGRES_USER: geofence
+      POSTGRES_PASSWORD_FILE: /run/secrets/generated/db_password
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - max_connections=60
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - log_min_duration_statement=1000
+      - -c
+      - log_lock_waits=on
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - generated-secrets:/run/secrets/generated:ro
+    shm_size: 256m
+    mem_limit: 2g
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U geofence -d geofence"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  backend-1:
+    <<: *backend
+    image: geofence-alert-backend:${BACKEND_1_VERSION:?set BACKEND_1_VERSION (see .env)}
+    hostname: backend-1
+
+  backend-2:
+    <<: *backend
+    image: geofence-alert-backend:${BACKEND_2_VERSION:?set BACKEND_2_VERSION (see .env)}
+    hostname: backend-2
+
+  console:
+    <<: *hardening
+    image: geofence-alert-console:${CONSOLE_VERSION:?set CONSOLE_VERSION (see .env)}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    mem_limit: 64m
+
+  lb:
+    <<: *hardening
+    image: nginxinc/nginx-unprivileged:1.28.1-alpine
+    ports:
+      - "${PUBLISHED_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ./config/lb.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    mem_limit: 128m
+    depends_on:
+      - backend-1
+      - backend-2
+      - console
+
+volumes:
+  db-data:
+  generated-secrets:

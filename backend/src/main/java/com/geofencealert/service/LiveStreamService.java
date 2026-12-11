@@ -12,6 +12,8 @@ import java.util.concurrent.Executors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -156,6 +158,21 @@ public class LiveStreamService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialise live event", e);
         }
+    }
+
+    /**
+     * Closes every stream as soon as shutdown begins. ContextClosedEvent comes before the web
+     * server's graceful shutdown, which would otherwise wait its full timeout for these
+     * long-lived requests. Consoles reconnect at once and the load balancer sends them to the
+     * other instance.
+     */
+    @EventListener(ContextClosedEvent.class)
+    void closeStreamsOnShutdown() {
+        log.info("Shutting down: closing {} live streams", clients.size());
+        clients.forEach(c -> {
+            c.emitter.complete();
+            c.close();
+        });
     }
 
     @PreDestroy

@@ -64,7 +64,8 @@ frontend/                      React + TypeScript console (Vite)
   src/auth/, src/shell/        sign-in and session; layout and connection state
 deploy/
   dev/              local development database (compose)
-  bundle/           delivery topology and offline bundle   (pending)
+  bundle/           delivery: compose.yaml (db, 2 backends, lb, console), config/lb.conf,
+                    build-bundle.sh (images + compose + INSTALL.md -> one .tar.gz)
 data/               supplied reference data: zones.geojson, replay.py
 docs/
   api/openapi.yaml  the API contract
@@ -99,8 +100,12 @@ curl localhost:8080/health
 cd frontend && npm ci
 npm test && npm run lint && npm run build          # unit/component tests, lint, strict type check + bundle
 npm run dev                                         # http://localhost:5173
+
+# Offline bundle (images for linux/amd64 + compose + config + INSTALL.md + RUNBOOK.md)
+deploy/bundle/build-bundle.sh 1.0.0 1.1.0          # each version built from its git tag
+deploy/bundle/build-bundle.sh --worktree 1.0.0     # from the working tree, before tagging
+# -> deploy/bundle/out/geofence-alert-bundle.tar.gz (+ .sha256); install with INSTALL.md
 ```
-*Image build commands: pending.*
 
 ### Users file
 The users file (username, role, password) is a deploy-time secret. It is mounted into the
@@ -112,10 +117,20 @@ Passwords are hashed with BCrypt when loaded. See INSTALL.md for the location.
 ## 2. Architecture and data flow
 
 ```
- replay / feed ──► nginx :8080 ──┬──► backend-1 ──┐
-                                 │                ├──► PostgreSQL + PostGIS
- browser console ◄── SSE ────────┴──► backend-2 ──┘   (single source of truth)
+                                ┌──► backend-1 ──┐
+ replay / feed ──► lb :8080 ────┤                ├──► PostgreSQL + PostGIS
+ browser ◄── console + SSE ─────┤                │    (single source of truth)
+                                ├──► backend-2 ──┘
+                                └──► console (static files)
 ```
+
+**Delivery topology** ([deploy/bundle/compose.yaml](deploy/bundle/compose.yaml)): `lb` (stock
+nginx, the only published port) routes `/api` and `/health` to the two backends and everything
+else to `console`. The console has its own container, so upgrading it never restarts the load
+balancer. The load balancer re-resolves backend names every 5 s, so a recreated container is
+found again. A refused connection is retried on the other instance. A batch may also be retried
+after it was sent, because R1 makes a repeat harmless. On SIGTERM a backend closes its live
+streams first (consoles reconnect to the other instance), then finishes in-flight requests.
 
 **Principle: every rule is enforced in the database.** Two backend instances share one
 database, so an in-memory lock or cache in one instance protects nothing in the other.
@@ -188,6 +203,9 @@ geometry.
 | 3 | Stateless JWT signed with a key from a mounted secret shared by both instances | Opaque tokens in the database: one extra query per request |
 | 4 | Reject `observedAt` further in the future than a small clock-skew allowance | Accept: one bad timestamp would freeze an asset's current position for years (R2) |
 | 5 | A point on a zone boundary is inside (`ST_Covers`) | `ST_Contains`: a restricted-zone boundary should not be a blind spot |
+| 6 | Live updates by commit-horizon polling of the database, pushed over SSE | LISTEN/NOTIFY (payload limits, lost while a listener reconnects, PostgreSQL-only); a message broker (one more service to deliver and run offline) |
+| 7 | Load balancer, console and backends in separate containers; stock nginx with a mounted config | One nginx for both: a console upgrade would restart the load balancer and fail requests |
+| 8 | Database password and token key generated on first start into a Docker volume | Shipped in the bundle (same secret at every site); typed by the operator (not repeatable, breaks the five-command install) |
 
 *More detail and any further decisions will be added as they are made.*
 
@@ -205,7 +223,8 @@ multi-part zones, impossible timestamps, conflicting duplicates and out-of-range
 
 | Item | Result | How measured |
 |---|---|---|
-| Ingest throughput (target ≥ 2,000 lines/s) | *pending* | |
+| Ingest throughput (target ≥ 2,000 lines/s) | **14,257 lines/s**: whole feed, 225,748 lines in 15.8 s; 0 HTTP errors, 0 retries | Offline bundle installed per INSTALL.md on a Windows laptop (Docker Desktop, so not the 2-core target); `replay.py --speed max` (4 connections, 250-line batches) through the load balancer. To be repeated on a 2-CPU limit. |
+| Rolling restart under load | **0 failed requests**: backend-1 then backend-2 restarted during the replay; 451 concurrent API reads all succeeded; the live stream moved between instances | Same run; `docker compose restart backend-1`, wait for healthy, then `backend-2` |
 | Viewport query p95 (target ≤ 100 ms) | *pending* | |
 | Query plans | *pending* | |
 | Frontend profile (target: no task > 200 ms) | *pending* | |
@@ -222,7 +241,26 @@ multi-part zones, impossible timestamps, conflicting duplicates and out-of-range
 
 ## 8. Building and patching inside an air gap
 
-*pending*
+Today the bundle is built on a connected machine and carried in. To build *inside* the air gap,
+everything the build fetches has to exist there first.
+
+- **Mirror what the build pulls, once, through the site's import process:** base images
+  (Maven, Temurin JRE, Node, nginx, postgis) into a local registry (`registry:2` or Harbor),
+  Maven dependencies into a repository manager (Nexus/Artifactory) as a proxy-less hosted repo,
+  and npm packages via the same manager. `mvn dependency:go-offline` and `npm ci` against
+  the lock file list exactly what is needed. Each import is checksummed and scanned at the
+  boundary and recorded (a bill of materials per release, for example from `syft`).
+- **Point the build at the mirrors:** `settings.xml` mirror for Maven, `.npmrc` registry for
+  npm, `FROM registry.site/...` via a build argument for base images. The build script and
+  Dockerfiles stay the same, and pinned versions and digests guarantee the same inputs.
+- **Patching:** a security fix arrives as a new import batch (new base image digest or
+  dependency version). It goes through a version bump in the repository, the same tests, a
+  new bundle, and the documented rolling upgrade (one instance at a time). Nothing is
+  patched in a running container. Images are rebuilt and replaced, and the previous bundle
+  stays available for rollback.
+- **Reproducibility check:** the site builds the same tag twice, or compares against the
+  vendor-built bundle, and compares image digests and the jar's contents. Differences point
+  to an input that was not pinned.
 
 ---
 
