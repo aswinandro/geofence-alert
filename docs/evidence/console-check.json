@@ -1,0 +1,141 @@
+{
+  "external": [],
+  "axe": {
+    "sign-in": {
+      "passes": 17,
+      "violations": [],
+      "incomplete": []
+    },
+    "console: alert panel": {
+      "passes": 22,
+      "violations": [],
+      "incomplete": []
+    },
+    "console: zone list": {
+      "passes": 25,
+      "violations": [],
+      "incomplete": []
+    },
+    "console: asset detail": {
+      "passes": 29,
+      "violations": [],
+      "incomplete": []
+    }
+  },
+  "keyboard": {
+    "tabsToFirstClaim": 13,
+    "claimButtonFocusVisible": true,
+    "focusAfterClaim": {
+      "tag": "button",
+      "text": "Resolve…",
+      "label": null,
+      "visibleFocus": true
+    },
+    "focusAfterTab": {
+      "tag": "button",
+      "text": "Release",
+      "label": null,
+      "visibleFocus": true
+    },
+    "focusAfterRelease": {
+      "tag": "button",
+      "text": "Claim",
+      "label": null,
+      "visibleFocus": true
+    }
+  },
+  "profile": {
+    "speed": "5x",
+    "seconds": 152,
+    "interactions": {
+      "pans": 155,
+      "zooms": 620,
+      "panelActions": 51,
+      "assetsOpened": 31
+    },
+    "longTasksOver50ms": 0,
+    "longTasksOver200ms": 0,
+    "longestTaskMs": 0,
+    "longTaskMsP95": 0,
+    "frames": 9097,
+    "averageFps": 60,
+    "frameGapsOver50ms": 1,
+    "longestFrameGapMs": 67,
+    "replay": [
+      "done: 225748 lines in 150.4 s (1501 lines/s)\r",
+      "{\"batches\": 903, \"received\": 225748, \"accepted\": 215962, \"duplicates\": 8920, \"rejected\": 866, \"httpErrors\": 0, \"retries\": 0, \"failedBatches\": 0}"
+    ],
+    "observerSelfTest": {
+      "blockedMs": 250,
+      "detected": [
+        250
+      ]
+    }
+  },
+  "announcements": [
+    {
+      "at": 1797015717365,
+      "text": "18 new alerts. Latest: asset AST-02959 entered Echo Field."
+    },
+    {
+      "at": 1797015727369,
+      "text": "134 new alerts. Latest: asset AST-02096 entered Delta Field."
+    },
+    {
+      "at": 1797015737375,
+      "text": "11 new alerts. Latest: asset AST-02997 entered Bravo Corridor."
+    },
+    {
+      "at": 1797015747379,
+      "text": "22 new alerts. Latest: asset AST-00951 entered Charlie Basin."
+    },
+    {
+      "at": 1797015757382,
+      "text": "9 new alerts. Latest: asset AST-02914 entered Alpha Range."
+    },
+    {
+      "at": 1797015767381,
+      "text": "5 new alerts. Latest: asset AST-02832 entered Foxtrot Islands."
+    },
+    {
+      "at": 1797015777381,
+      "text": "12 new alerts. Latest: asset AST-00407 entered Bravo Corridor."
+    },
+    {
+      "at": 1797015787385,
+      "text": "7 new alerts. Latest: asset AST-02233 entered Foxtrot Islands."
+    },
+    {
+      "at": 1797015797390,
+      "text": "10 new alerts. Latest: asset AST-01999 entered Bravo Corridor."
+    },
+    {
+      "at": 1797015807389,
+      "text": "8 new alerts. Latest: asset AST-02859 entered Echo Field."
+    },
+    {
+      "at": 1797015817391,
+      "text": "3 new alerts. Latest: asset AST-00705 entered Echo Field."
+    },
+    {
+      "at": 1797015827394,
+      "text": "6 new alerts. Latest: asset AST-01964 entered Echo Field."
+    },
+    {
+      "at": 1797015837395,
+      "text": "4 new alerts. Latest: asset AST-02951 entered Delta Field."
+    },
+    {
+      "at": 1797015847399,
+      "text": "2 new alerts. Latest: asset AST-00936 entered Delta Field."
+    },
+    {
+      "at": 1797015857405,
+      "text": "New alert: asset AST-01328 entered Golf Sector."
+    },
+    {
+      "at": 1797015867405,
+      "text": "New alert: asset AST-02755 entered Alpha Range."
+    }
+  ]
+}

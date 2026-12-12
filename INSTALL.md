@@ -1,9 +1,10 @@
 # Installing Geofence Alert (offline)
 
-The delivery is one file, `geofence-alert-bundle.tar.gz`, and its checksum file
-`geofence-alert-bundle.tar.gz.sha256`. It contains every container image (`images.tar`),
-the compose file, the load balancer configuration, the database operation scripts (`sql/`),
-this guide and the runbook. Nothing is built or downloaded on the target machine.
+The delivery is the release of tag `v1.1.0`: `geofence-alert-bundle.tar.gz`, this guide
+(`INSTALL.md`, also inside the bundle) and `SHA256SUMS`, the checksums of both. The bundle
+contains every container image for 1.0.0 and 1.1.0 (`images.tar`), the compose file, the load
+balancer configuration, the database operation scripts (`sql/`), this guide and the runbook.
+Nothing is built or downloaded on the target machine.
 
 **Target machine:** Linux x86_64, 2 CPU cores, 6 GB memory, 20 GB disk, Docker Engine with the
 Compose plugin. The commands below use only `docker`, `docker compose`, `tar`, `gzip`, `cat`
@@ -34,12 +35,12 @@ The database password and the token signing key are **generated on first start**
 Docker volume `geofence-alert_generated-secrets`. They are not part of the bundle, and later
 starts and upgrades reuse them.
 
-Run the commands from the directory that holds the two bundle files.
+Run the commands from the directory that holds the release files.
 
 ## (a) Start the latest version (1.1.0 in this bundle) on an empty database
 
 ```sh
-sha256sum -c geofence-alert-bundle.tar.gz.sha256
+sha256sum -c SHA256SUMS
 tar -xzf geofence-alert-bundle.tar.gz
 docker load -i geofence-alert/images.tar
 cat /path/to/users.json > geofence-alert/secrets/users.json
@@ -55,7 +56,7 @@ created). Then open `http://<host>:8080/` and sign in.
 Same as (a), with the version file for 1.0.0 in the last command:
 
 ```sh
-sha256sum -c geofence-alert-bundle.tar.gz.sha256
+sha256sum -c SHA256SUMS
 tar -xzf geofence-alert-bundle.tar.gz
 docker load -i geofence-alert/images.tar
 cat /path/to/users.json > geofence-alert/secrets/users.json
@@ -68,12 +69,12 @@ Version 1.1.0 adds a source type to every stored report (change record `CR-1.md`
 repository, `docs/CR-1.md`). The steps below are the steps of the change record, in the same
 order. Traffic keeps flowing throughout: while one backend restarts, the load balancer sends
 every request to the other one. Run the commands in the directory that holds the running
-installation's `geofence-alert/` directory, and the new bundle files.
+installation's `geofence-alert/` directory, and the new release files.
 
 ```sh
 # 0. Unpack the 1.1.0 bundle over the running installation and load its images. Running
 #    containers are not touched; secrets/users.json and the data are kept.
-sha256sum -c geofence-alert-bundle.tar.gz.sha256
+sha256sum -c SHA256SUMS
 tar -xzf geofence-alert-bundle.tar.gz
 docker load -i geofence-alert/images.tar
 cd geofence-alert

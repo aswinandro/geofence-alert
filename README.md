@@ -74,6 +74,12 @@ docs/
   api/openapi.yaml  the API contract (1.1.0)
   CR-1.md           change record for 1.1.0 (source type)
   RUNBOOK.md        diagnosis: slow ingest, console not updating, claim that hangs
+  evidence/         measured results: query plans, console check, test report
+tools/
+  feed_findings.py      independent count of feed problems (section 5)
+  viewport_latency.py   viewport query latency through the load balancer
+  console-check/        headless Chrome: profile at 5x replay, axe, keyboard, external requests
+  test-report.sh        runs every test and writes docs/evidence/test-report.md
 ```
 
 ---
@@ -90,6 +96,7 @@ Requires Java 21, Maven 3.9 and Docker.
 ```bash
 # Tests (start their own PostGIS container)
 cd backend && mvn test
+tools/test-report.sh                               # all tests -> docs/evidence/test-report.md
 
 # Local database + backend
 cp deploy/dev/.env.example deploy/dev/.env        # set POSTGRES_PASSWORD
@@ -109,7 +116,7 @@ npm run dev                                         # http://localhost:5173
 # Offline bundle (images for linux/amd64 + compose + config + INSTALL.md + RUNBOOK.md)
 deploy/bundle/build-bundle.sh 1.0.0 1.1.0          # each version built from its git tag
 deploy/bundle/build-bundle.sh --worktree 1.0.0 1.1.0   # last version from the working tree (before its tag)
-# -> deploy/bundle/out/geofence-alert-bundle.tar.gz (+ .sha256); install with INSTALL.md
+# -> deploy/bundle/out/: geofence-alert-bundle.tar.gz, INSTALL.md, SHA256SUMS (the release files)
 ```
 
 ### Users file
@@ -180,7 +187,7 @@ database, so an in-memory lock or cache in one instance protects nothing in the 
 | Lost races | `409 ALERT_ALREADY_CLAIMED` reads "op07 claimed this alert first. Nothing was changed"; each catalogue code has its own wording. |
 | Accessibility | Every action is a real button or form control; visible 3 px focus ring; focus moves to the next sensible control after each command (never back to the page start). New alerts are announced through one polite live region, summarised at most once per 10 s ("12 new alerts. Latest: …"). "Zones and assets" tab lists which assets are inside which zone without the map. Status is never shown by colour alone. |
 | No external calls | No basemap, glyphs, sprite or web fonts; system fonts only. The built bundle was checked for absolute URLs: only licence comments, error strings and MapLibre attribution links (controls disabled) remain, none fetched. |
-| Responsiveness evidence | `?perf` shows long-task counts (PerformanceObserver); `window.__longTasks` exposes them for a scripted run. Measured numbers: *pending*. |
+| Responsiveness evidence | `?perf` shows long-task counts (PerformanceObserver); `window.__longTasks` exposes them for a scripted run. Measured: 0 tasks over 50 ms at 5× replay (section 6). |
 
 Tests: [liveConnection.test.ts](frontend/src/live/liveConnection.test.ts) (snapshot/stream merge by
 version, resync after a lost connection drops alerts resolved during the gap, silent stream
@@ -226,9 +233,54 @@ geometry.
 
 ## 5. Data findings
 
-*pending* — what is wrong in the supplied feed and zone file, counted, and what the system does
-about each problem (for example a zone crossing the 180° meridian, ring winding, holes,
-multi-part zones, impossible timestamps, conflicting duplicates and out-of-range coordinates).
+Counted by [tools/feed_findings.py](tools/feed_findings.py), an independent re-statement of the
+rules, and checked against what the system stored after a full replay: both give **215,962
+accepted, 8,920 duplicates, 866 rejected** of 225,748 lines, with the same count per rejection
+code. The test feed will differ; every case below is handled by a rule, not by a list of known
+values, and each rejection is stored with its line, code and reason (R6).
+
+**Feed: rejected (866)**
+
+| Problem | Lines | Code | Note |
+|---|---|---|---|
+| Truncated JSON | 261 | MALFORMED_JSON | |
+| Valid JSON but not an object (`"heartbeat"`) | 20 | MALFORMED_JSON | the format is one object per line |
+| A required field missing or empty | 220 | MISSING_FIELD | |
+| `lat`/`lon` not a number (`"--"`, `"N/A"`, `{}`, `[]`) | 62 | INVALID_COORDINATE | strings are not coerced |
+| `lat`/`lon` out of range (`lon` −761, `lat` 210) | 160 | INVALID_COORDINATE | |
+| `observedAt` not an instant (`"yesterday"`, `2026-13-45T99:00:00Z`) | 110 | INVALID_TIMESTAMP | parsed, not pattern-matched |
+| `observedAt` in 2031 | 3 | INVALID_TIMESTAMP | more than 5 min ahead of the server clock; accepted, it would be the asset's current position for five years (R2) |
+| `assetId` outside `^[A-Z0-9][A-Z0-9-]{2,31}$` (`<script>…`, `AST-1'; DROP TABLE…`, `ast-00017`, `AST-éè`) | 30 | INVALID_FIELD | not upper-cased (that would merge two identities); stored as text, bound as a parameter, rendered escaped |
+
+**Feed: accepted, but worth knowing**
+
+| Finding | Count | What the system does |
+|---|---|---|
+| Duplicate `reportId` | 8,920 | stored once (R1); the repeat changes nothing |
+| …of which with different content (position moved 0.5°) | 5 | the first stored version wins, as the rule says; counted in metric `ingest.duplicates.conflicting` and logged with the id |
+| Late reports (older than the asset's newest so far, in file order) | 6,004 | stored in the track; never replace a newer current position (R2) |
+| Same asset and `observedAt`, two `reportId`s | 3 | deterministic tie-break: the greater `reportId` is newer, on every instance, in any arrival order |
+| `observedAt` = 1970-01-01 | 3 | accepted (a valid past instant): stored in the track, never current |
+| `observedAt` with an offset (`+04:00`) | 9 | accepted, stored and returned in UTC |
+| `headingDeg` = 360 | 35 | normalised to 0 (an angle, not an error) |
+| Negative `speedKn` | 2 | stored as sent: optional and not used by any rule |
+| Position (0, 0) | 5 | accepted: valid by the rules; rejecting it would invent a rule. It causes most of the 18 jumps faster than 1,000 kn, which are also accepted and not interpolated |
+| Unknown extra fields (`meta`, `altM`) | 144 | ignored |
+| `source` missing or unknown prefix (`XYZ-9`) | 145 / 72 | stored; source type UNKNOWN (CR-1) |
+
+**Zones (12)**, repaired once in migration V2 and proven by `ZoneGeometryTest`:
+
+| Zone | Problem | What the system does |
+|---|---|---|
+| Z-08 Hotel Line | crosses the 180° meridian (179.3 → −179.4); read naively it is a band 358.7° wide, putting every asset at that latitude inside (an alert storm) | detected by a longitude span over 180°, cut at 180° into a MultiPolygon (RFC 7946 §3.1.9) |
+| Z-02 Bravo Corridor | exterior ring clockwise | forced counter-clockwise (RFC 7946 §3.1.6) |
+| Z-03 Charlie Basin | has a hole | a point in the hole is outside (tested) |
+| Z-06 Foxtrot Islands | MultiPolygon | moving between its parts is staying inside: no new alert (tested) |
+| Z-04 / Z-05 | overlap | entering the overlap raises one alert per restricted zone |
+| Z-11 Kilo Point | about 3 km across; a fast asset can pass it between two reports | containment is tested at reported positions only, as the rule states; no interpolation (documented limitation) |
+| Z-09, Z-10 | ADVISORY | shown on the map, never alert |
+| Z-12 Lima Bank | entirely west of 180° | the map unwraps longitudes so it is drawn next to its neighbours |
+| all | boundary points | inside (`ST_Covers`), decision 5 |
 
 ---
 
@@ -242,17 +294,29 @@ multi-part zones, impossible timestamps, conflicting duplicates and out-of-range
 | CR-1 rollback and repeat under traffic | **0 failed requests** of 9,348 in 160 s: consoles and backends back to 1.0.0, schema rollback, then the full upgrade again | Same site, same traffic, INSTALL.md (c) "Back to 1.0.0" then (c) again |
 | CR-1 migration under concurrent writers | **0 failed statements** of about 4,300 writes and 1,000 reads from 1.0.0 and 1.1.0 writers across expand, backfill, contract, rollback, re-expand; longest statement 16–210 ms across runs | `Cr1MigrationTest` (Testcontainers); details in [docs/CR-1.md](docs/CR-1.md) |
 | CR-1 backfill rate | **≈ 14,000 rows/s** at the default throttle (5 M rows in 357 s; VALIDATE 9.5 s) → about 10 h for 500 M rows | 5 M synthetic rows, database container limited to 2 CPUs / 2 GB, bundle settings |
-| Viewport query p95 (target ≤ 100 ms) | *pending* | |
-| Query plans | *pending* | |
-| Frontend profile (target: no task > 200 ms) | *pending* | |
-| Accessibility checks (WCAG 2.1 AA) | *pending* | |
-| Test report | *pending* | |
+| Viewport query p95 (target ≤ 100 ms) | **38–39 ms** with 1,000 assets in the box (p50 20–22 ms, p99 42–46 ms); 500 assets: 33–34 ms; 100 assets: 30 ms. 0 failed of 4,000 requests | [tools/viewport_latency.py](tools/viewport_latency.py): 2,000 requests, 4 concurrent, random boxes of 1,000 / 500 / 100 assets (one across 180°), through the load balancer on the installed bundle (3,039 assets, 522,250 reports); once idle and once while ingesting at 2,000 lines/s. Same laptop. Database time is about 4 ms of it; the rest is HTTP, JSON and nginx |
+| Query plans | Viewport, track with `?sourceType=`, zone lookup and live poll all 0.02–3.8 ms | [docs/evidence/query-plans.md](docs/evidence/query-plans.md) (`EXPLAIN ANALYZE BUFFERS` on the installed system) |
+| Frontend profile (target: no task > 200 ms) | **0 main-thread tasks over 50 ms** (so none over 200 ms) in 152 s at 5× replay with 3,039 assets, while panning (155), zooming (620), claiming/releasing (51) and opening assets (31); 9,097 frames at 60 fps on average, one frame gap over 50 ms (67 ms). The observer was checked in the same run: a deliberate 250 ms block was reported as 250 ms. The browser made **0 requests to other hosts** | [tools/console-check](tools/console-check/check.mjs): headless Chrome against the installed 1.1.0 bundle (console image rebuilt with the focus fix below); Long Tasks API and frame gaps recorded in the page while `replay.py --speed 5` ran (225,748 lines in 150.4 s, 0 errors). Same laptop. Result: [docs/evidence/console-check.json](docs/evidence/console-check.json) |
+| Accessibility checks (WCAG 2.1 AA) | **axe-core: 0 violations, 0 needing review** on sign-in, alert panel, zone list and asset detail. Keyboard only: claim, resolve, release reached by Tab with a visible focus ring; focus moves to the next control after each command. 16 announcements in 150 s of alert storm, never closer than 10 s. **One bug found and fixed:** after Claim, the alert moved below the 100 drawn rows (open sorted before claimed), so focus fell to the page; the list order is now stable, with a regression test ([AlertPanel.test.tsx](frontend/src/alerts/AlertPanel.test.tsx)) that fails without the fix | Same run: axe-core 4.11 tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; keyboard via real key presses; live region watched by a MutationObserver. Automated checks only: no screen-reader session was recorded |
+| Test report | **Backend 140 tests, 0 failures** (18 classes, 47 s, on the production PostGIS image); **console 23 tests passed**, lint and strict type check clean | `tools/test-report.sh` runs both suites and writes [docs/evidence/test-report.md](docs/evidence/test-report.md) (per-class table from the JUnit XML plus the console output) |
 
 ---
 
 ## 7. Running on MariaDB
 
-*pending* — which parts depend on PostgreSQL behaviour and how the same guarantees would be kept.
+All SQL is in the repositories (`database/repository`) and the Flyway migrations, so a port
+touches those and nothing else. What depends on PostgreSQL, and the MariaDB (10.11+) equivalent:
+
+| PostgreSQL behaviour used | Where | On MariaDB |
+|---|---|---|
+| `INSERT … ON CONFLICT (report_id) DO NOTHING RETURNING` | R1 | `INSERT IGNORE … RETURNING report_id` returns only the inserted rows, but `IGNORE` also hides other errors; safer: `INSERT … ON DUPLICATE KEY UPDATE report_id = report_id`, then read which of the batch's ids carry this transaction's marker |
+| Partial unique index `(asset_id, zone_id) WHERE status IN ('OPEN','CLAIMED')` | R3 | no partial indexes: a generated column `active_key = IF(status IN ('OPEN','CLAIMED'), CONCAT(asset_id, '/', zone_id), NULL)` with a UNIQUE index (NULLs do not collide) |
+| `UPDATE … WHERE status = 'OPEN'` re-checked after waiting for a concurrent writer; `SELECT … FOR UPDATE` in id order | R2, R4 | the same in InnoDB: UPDATE reads the latest committed row. Run at READ COMMITTED to avoid gap locks from the default REPEATABLE READ |
+| Audit in the same transaction; append-only trigger | R5 | the same; the trigger refuses UPDATE/DELETE with `SIGNAL SQLSTATE '45000'` |
+| PostGIS: `ST_Covers`, GiST index, repaired MultiPolygons | containment, viewport | MariaDB has R-tree spatial indexes but no `ST_Covers`, and a point on a boundary is not `ST_Contains`-inside. The 12 zones are static: test containment in the application with JTS `covers` (zones cached in memory), and keep the viewport on a spatial index over points (`MBRIntersects`) |
+| `xid8` change tracking and `pg_snapshot_xmin` (commit horizon) | live updates | no equivalent. Re-read a trailing window (`updated_at` within the last few seconds) on every poll; the console already keeps the highest version per asset, so repeats are harmless. A commit slower than the window could be missed, so cap transaction time (`innodb_lock_wait_timeout`, `max_statement_time`) below the window |
+| `ADD COLUMN` metadata-only, `CHECK … NOT VALID` + `VALIDATE`, `SET NOT NULL` proven by a CHECK | CR-1 | `ADD COLUMN` is `ALGORITHM=INSTANT`; there is no NOT VALID: adding the CHECK or NOT NULL rebuilds the table (`ALGORITHM=INPLACE, LOCK=NONE` keeps writes going but takes hours and disk at 500 M rows). Keep the column nullable with the trigger as the guarantee, or use an online schema-change tool (gh-ost) |
+| `unnest(?::text[])` batch insert, `COLLATE "C"`, `::` casts | ingest, ordering | multi-row `INSERT … VALUES`, `COLLATE utf8mb4_bin`, `CAST` |
 
 ---
 
@@ -302,23 +366,51 @@ everything the build fetches has to exist there first.
   on that topology. A site that had installed the bundle built at the `v1.0.0` tag would adopt
   it once, in a planned restart of the load balancer and console, before the zero-downtime
   upgrade.
+- **`asset_position` update churn.** Every position update changes indexed columns, so none is a
+  HOT update; the table carries dead row versions until autovacuum runs (981 pages for 3,039 rows
+  after the rehearsals). Autovacuum kept up in every run; under sustained load it is the table to
+  watch (docs/evidence/query-plans.md).
 - **Live endpoints are additions** to the supplied contract (`/api/v1/live/*`, `/api/v1/zones`),
   used only by the console.
-
-*More to be added as the work continues.*
 
 ---
 
 ## 10. Effort
 
-| Day | Hours | Work |
-|---|---|---|
-| | | |
+| Stage (commit) | Committed |
+|---|---|
+| Backend skeleton, zone schema and repairs | 2026-12-11 07:44 |
+| Errors, request ids, JSON logs, JWT login | 07:51 |
+| Batch ingest R1, R2, R6; layered package layout | 08:19 |
+| Alerts with claim, release, resolve, audit R3–R5 | 08:32 |
+| Asset reads, zones GeoJSON, live updates over SSE | 09:13 |
+| Operator console | 10:04 |
+| Offline delivery: images, topology, bundle, INSTALL, runbook (`v1.0.0`) | 10:33 |
+| CR-1 (`v1.1.0`), upgrade rehearsals | 22:05 |
+| Evidence: data findings, latency, query plans, console check, test report | 2026-12-12 |
+
+Commit times show the order of the work, not the hours spent on it.
 
 ---
 
-## 11. AI-assisted development
+**Where the AI was wrong, and how it was caught:**
 
-*pending* — tools used and how; at least three concrete cases where generated output was wrong,
-unsafe or not good enough, how it was noticed and what was changed; and any instruction files given
-to the agent.
+| # | What the AI produced | How it was caught | Fix |
+|---|---|---|---|
+| 1 | The backend Dockerfile copied a versioned jar name, but the `pom.xml` sets a `finalName` without the version | The image build failed | Dockerfile copies `geofence-alert-backend.jar` |
+| 2 | `GET /api/v1/zones` produced only `application/geo+json`, so the console's `Accept: application/json` got **406**. Its own backend test sent `Accept: */*`, which hid the problem | Running the console against the backend | Serves both types; a new test asks for plain JSON ([AssetEndpointTest](backend/src/test/java/com/geofencealert/controller/AssetEndpointTest.java)) |
+| 3 | The connection banner, a live region, had a counter that changed every second, so a screen reader would read it out every second | Review of the accessibility design | The announced text changes only with the state; the counter is `aria-hidden` |
+| 4 | Under React `StrictMode`'s start, stop, start of effects, the live connection could run two loops | Review and a test | A generation counter; test "a stop and immediate restart leaves exactly one connection loop" |
+| 5 | The first 1.0.0 → 1.1.0 upgrade rehearsal **failed 3 requests**: nginx re-resolved a backend that was being replaced, Docker forwarded the lookup to the host's DNS, and a public address came back; the single console container also left a gap | The upgrade rehearsal under traffic | Internal network with fixed addresses; two consoles (decision 9). The second rehearsal still failed 16 console requests (nginx marked the healthy console as down); fixed with `max_fails=0` and health checks; then 0 failed of 6,949 |
+| 6 | **An accessibility bug in the console:** the alert list sorted OPEN before CLAIMED, so a just-claimed alert moved below the 100 rows drawn and keyboard focus fell to the page | The scripted keyboard check in [tools/console-check](tools/console-check/check.mjs) | Stable order; regression test [AlertPanel.test.tsx](frontend/src/alerts/AlertPanel.test.tsx), which fails without the fix |
+| 7 | The check's own mistakes: it expected focus on "Release" after Claim (the design moves it to "Resolve…"), and its long-task self-test blocked the page from `page.evaluate`, which the Long Tasks API does not report, so a broken observer would have looked like "0 long tasks" | Reading the failures; a probe showing a block scheduled with `setTimeout` is reported (250 ms) | Expectation corrected; the self-test now blocks from a timer and the run reports it |
+| 8 | Counted 208 backend tests from leftover JUnit XML of an old package layout (Maven reported 140) | Comparing with Maven's own total | Reports are generated after `mvn clean test` |
+| 9 | The generated test report contained the absolute path of the local checkout | Checking the generated file before committing | The report writes paths relative to the repository |
+
+The pattern: the AI's code was usually right in the parts it tested. The mistakes were where
+pieces meet (image and build, console and API, nginx and Docker DNS, a list and the focus) or
+in its own measurement tools. Running the real thing caught them; reading the code alone did not.
+
+---
+
+

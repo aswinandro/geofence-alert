@@ -8,7 +8,8 @@
 #                                                         others from their tags
 #
 # The last version listed is the default in the bundle's .env. Output:
-#   deploy/bundle/out/geofence-alert-bundle.tar.gz and .sha256
+#   deploy/bundle/out/geofence-alert-bundle.tar.gz, INSTALL.md and SHA256SUMS: the release
+#   files of tag v<latest> (SHA256SUMS lists the other two)
 #
 # Needs: git, docker with buildx, tar, gzip, sha256sum. Runs on Linux, macOS or Git Bash.
 # Images are built for linux/amd64 whatever the build machine is.
@@ -101,10 +102,11 @@ echo "==> saving ${#images[@]} images (shared layers are stored once)"
 docker save -o "$STAGE/images.tar" "${images[@]}"
 
 echo "==> packing"
-rm -f "$OUT/geofence-alert-bundle.tar.gz" "$OUT/geofence-alert-bundle.tar.gz.sha256"
+rm -f "$OUT/geofence-alert-bundle.tar.gz" "$OUT/geofence-alert-bundle.tar.gz.sha256" "$OUT/SHA256SUMS" "$OUT/INSTALL.md"
 # Relative paths: GNU tar would read "D:/..." (Git Bash on Windows) as a remote host.
 (cd "$OUT" && tar -czf geofence-alert-bundle.tar.gz geofence-alert \
-  && sha256sum geofence-alert-bundle.tar.gz > geofence-alert-bundle.tar.gz.sha256)
+  && cp geofence-alert/INSTALL.md INSTALL.md \
+  && sha256sum geofence-alert-bundle.tar.gz INSTALL.md > SHA256SUMS)
 rm -rf "$STAGE"
 ls -l "$OUT"
-cat "$OUT/geofence-alert-bundle.tar.gz.sha256"
+cat "$OUT/SHA256SUMS"
