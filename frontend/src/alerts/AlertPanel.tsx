@@ -68,9 +68,13 @@ export function AlertPanel({ alerts, user, zonesById, onShowAsset }: AlertPanelP
         if (alert.claimedBy === user.username && alert.status === 'CLAIMED') mine.push(alert);
       }
     }
-    // Open before claimed, then longest waiting first; resolved: most recent first.
+    // Longest waiting first, whatever the status; resolved: most recent first. The order does not
+    // depend on the status on purpose: an alert keeps its place when it is claimed or released
+    // (by this operator or another), so the row a keyboard user is working on never moves away
+    // from under the focus (sorting open before claimed moved a just-claimed alert past the
+    // drawn page, and focus fell back to the page).
     const waiting = (a: LiveAlert, b: LiveAlert): number =>
-      (a.status === b.status ? 0 : a.status === 'OPEN' ? -1 : 1) || a.openedAt.localeCompare(b.openedAt);
+      a.openedAt.localeCompare(b.openedAt) || Number(a.alertId) - Number(b.alertId);
     active.sort(waiting);
     mine.sort(waiting);
     resolved.sort((a, b) => (b.resolvedAt ?? '').localeCompare(a.resolvedAt ?? ''));

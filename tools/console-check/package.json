@@ -1,0 +1,13 @@
+{
+  "name": "geofence-alert-console-check",
+  "private": true,
+  "description": "Browser checks of the console: responsiveness under a 5x replay, requests to other hosts, WCAG 2.1 AA scan, keyboard operation",
+  "type": "module",
+  "scripts": {
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "axe-core": "4.11.0",
+    "playwright-core": "1.56.1"
+  }
+}
