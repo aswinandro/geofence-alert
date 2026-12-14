@@ -297,6 +297,13 @@ code {
   inset: 0;
 }
 
+/* MapLibre's scale bar is semi-transparent white by default: opaque, so its contrast is fixed. */
+.map-area .maplibregl-ctrl-scale {
+  background: var(--bg);
+  color: var(--text);
+  border-color: var(--muted);
+}
+
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -341,7 +348,8 @@ code {
   align-items: center;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(15, 23, 42, 0.85);
+  /* Opaque, so the text contrast does not depend on what the map draws underneath. */
+  background: var(--bg);
   font-size: 12px;
   line-height: 1.2;
   white-space: nowrap;
@@ -374,9 +382,10 @@ code {
   top: 10px;
   display: grid;
   gap: 3px;
+  z-index: 1;   /* above map markers (zone labels) */
   padding: 8px 10px;
   font-size: 12px;
-  background: rgba(15, 23, 42, 0.88);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
 }
@@ -432,8 +441,9 @@ code {
   width: min(380px, calc(100% - 20px));
   max-height: 60%;
   overflow-y: auto;
+  z-index: 1;   /* above map markers (zone labels) */
   padding: 12px 14px;
-  background: rgba(17, 28, 51, 0.97);
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 8px;
 }

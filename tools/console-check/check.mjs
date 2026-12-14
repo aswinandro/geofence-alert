@@ -70,6 +70,12 @@ await page.getByLabel('Password').fill(env('OPERATOR_PASSWORD'));
 await page.keyboard.press('Enter');
 await page.locator('.map canvas').waitFor({ timeout: 30_000 });
 await page.waitForTimeout(3_000);
+// The canvas exists even when the map has no size (a CSS override once left it 0 px tall, and the
+// profile then measured an empty map). Fail unless the map really fills its area.
+const mapBox = await page.locator('.map').boundingBox();
+if (!mapBox || mapBox.width < 300 || mapBox.height < 300) {
+  throw new Error(`map is not visible: ${JSON.stringify(mapBox)}`);
+}
 await axe('console: alert panel');
 await page.getByRole('tab', { name: 'Zones and assets' }).click();
 await page.waitForTimeout(500);

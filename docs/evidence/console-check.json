@@ -7,23 +7,25 @@
       "incomplete": []
     },
     "console: alert panel": {
-      "passes": 22,
+      "passes": 23,
       "violations": [],
       "incomplete": []
     },
     "console: zone list": {
-      "passes": 25,
+      "passes": 26,
       "violations": [],
       "incomplete": []
     },
     "console: asset detail": {
-      "passes": 29,
+      "passes": 30,
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        "color-contrast"
+      ]
     }
   },
   "keyboard": {
-    "tabsToFirstClaim": 13,
+    "tabsToFirstClaim": 12,
     "claimButtonFocusVisible": true,
     "focusAfterClaim": {
       "tag": "button",
@@ -48,18 +50,18 @@
     "speed": "5x",
     "seconds": 152,
     "interactions": {
-      "pans": 155,
-      "zooms": 620,
-      "panelActions": 51,
-      "assetsOpened": 31
+      "pans": 147,
+      "zooms": 588,
+      "panelActions": 49,
+      "assetsOpened": 29
     },
-    "longTasksOver50ms": 0,
+    "longTasksOver50ms": 2,
     "longTasksOver200ms": 0,
-    "longestTaskMs": 0,
-    "longTaskMsP95": 0,
-    "frames": 9097,
+    "longestTaskMs": 78,
+    "longTaskMsP95": 78,
+    "frames": 9094,
     "averageFps": 60,
-    "frameGapsOver50ms": 1,
+    "frameGapsOver50ms": 2,
     "longestFrameGapMs": 67,
     "replay": [
       "done: 225748 lines in 150.4 s (1501 lines/s)\r",
@@ -74,67 +76,67 @@
   },
   "announcements": [
     {
-      "at": 1797015717365,
-      "text": "18 new alerts. Latest: asset AST-02959 entered Echo Field."
+      "at": 1797220820377,
+      "text": "26 new alerts. Latest: asset AST-02857 entered Charlie Basin."
     },
     {
-      "at": 1797015727369,
-      "text": "134 new alerts. Latest: asset AST-02096 entered Delta Field."
+      "at": 1797220830374,
+      "text": "126 new alerts. Latest: asset AST-02096 entered Delta Field."
     },
     {
-      "at": 1797015737375,
+      "at": 1797220840381,
       "text": "11 new alerts. Latest: asset AST-02997 entered Bravo Corridor."
     },
     {
-      "at": 1797015747379,
+      "at": 1797220850382,
       "text": "22 new alerts. Latest: asset AST-00951 entered Charlie Basin."
     },
     {
-      "at": 1797015757382,
+      "at": 1797220860384,
       "text": "9 new alerts. Latest: asset AST-02914 entered Alpha Range."
     },
     {
-      "at": 1797015767381,
+      "at": 1797220870385,
       "text": "5 new alerts. Latest: asset AST-02832 entered Foxtrot Islands."
     },
     {
-      "at": 1797015777381,
+      "at": 1797220880385,
       "text": "12 new alerts. Latest: asset AST-00407 entered Bravo Corridor."
     },
     {
-      "at": 1797015787385,
+      "at": 1797220890393,
       "text": "7 new alerts. Latest: asset AST-02233 entered Foxtrot Islands."
     },
     {
-      "at": 1797015797390,
-      "text": "10 new alerts. Latest: asset AST-01999 entered Bravo Corridor."
+      "at": 1797220900400,
+      "text": "9 new alerts. Latest: asset AST-01570 entered Alpha Range."
     },
     {
-      "at": 1797015807389,
-      "text": "8 new alerts. Latest: asset AST-02859 entered Echo Field."
+      "at": 1797220910402,
+      "text": "9 new alerts. Latest: asset AST-02859 entered Echo Field."
     },
     {
-      "at": 1797015817391,
+      "at": 1797220920403,
       "text": "3 new alerts. Latest: asset AST-00705 entered Echo Field."
     },
     {
-      "at": 1797015827394,
+      "at": 1797220930406,
       "text": "6 new alerts. Latest: asset AST-01964 entered Echo Field."
     },
     {
-      "at": 1797015837395,
+      "at": 1797220940415,
       "text": "4 new alerts. Latest: asset AST-02951 entered Delta Field."
     },
     {
-      "at": 1797015847399,
+      "at": 1797220950421,
       "text": "2 new alerts. Latest: asset AST-00936 entered Delta Field."
     },
     {
-      "at": 1797015857405,
+      "at": 1797220960429,
       "text": "New alert: asset AST-01328 entered Golf Sector."
     },
     {
-      "at": 1797015867405,
+      "at": 1797220970430,
       "text": "New alert: asset AST-02755 entered Alpha Range."
     }
   ]
