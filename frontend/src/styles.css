@@ -290,7 +290,9 @@ code {
   min-height: 0;
 }
 
-.map {
+/* Two classes on purpose: MapLibre adds .maplibregl-map to this element, and its stylesheet
+   (loaded after this one) sets position: relative, which would leave the map 0 px tall. */
+.map-area .map {
   position: absolute;
   inset: 0;
 }
