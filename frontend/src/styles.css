@@ -297,6 +297,20 @@ code {
   inset: 0;
 }
 
+/* The map canvas fills a box with overflow: hidden, so the usual outline (drawn outside the element)
+   would be cut off and a keyboard user could not see that the map has focus: draw it inside. */
+.map-area .maplibregl-canvas:focus-visible {
+  outline-offset: -3px;
+}
+
+/* MapLibre replaces the outline of its zoom buttons with a faint 2 px blue glow: use the console's
+   focus ring there too, so focus looks the same everywhere. */
+.map-area .maplibregl-ctrl-group button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
 /* MapLibre's scale bar is semi-transparent white by default: opaque, so its contrast is fixed. */
 .map-area .maplibregl-ctrl-scale {
   background: var(--bg);
@@ -565,6 +579,11 @@ code {
   margin: 4px 0;
   color: var(--muted);
   font-size: 0.92em;
+}
+
+/* How long the alert has waited stands out from the exact time next to it. */
+.alert__waited {
+  color: var(--text);
 }
 
 .alert__actions {

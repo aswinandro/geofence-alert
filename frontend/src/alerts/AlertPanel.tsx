@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import type { Alert, LiveAlert, User, ZoneFeature } from '../api/types';
-import { useStoreRevision } from '../live/hooks';
+import { useNow, useStoreRevision } from '../live/hooks';
 import type { VersionedStore } from '../live/versionedStore';
 import type { AlertCommand } from './alertCommands';
 import { AlertItem } from './AlertItem';
@@ -29,6 +29,7 @@ const PAST: Record<AlertCommand, string> = { claim: 'claimed', release: 'release
  */
 export function AlertPanel({ alerts, user, zonesById, onShowAsset }: AlertPanelProps) {
   const revision = useStoreRevision(alerts, 300);
+  const now = useNow(30_000); // one clock for every "opened … ago" in the list
   const [filter, setFilter] = useState<Filter>('active');
   const [shown, setShown] = useState(PAGE);
   const [status, setStatus] = useState('');
@@ -127,6 +128,7 @@ export function AlertPanel({ alerts, user, zonesById, onShowAsset }: AlertPanelP
                 zoneName={zonesById.get(alert.zoneId)?.properties.name ?? alert.zoneId}
                 onCommandDone={onCommandDone}
                 onShowAsset={onShowAsset}
+                now={now}
               />
             </li>
           ))}

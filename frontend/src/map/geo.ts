@@ -53,6 +53,35 @@ export function boundsOf(positions: readonly Position[]): Bounds | null {
     : [west, south, east, north];
 }
 
+/**
+ * The zone's edges as lines, without the edges that lie on the 180° meridian. A zone crossing the
+ * meridian is stored cut in two there (RFC 7946); drawn as polygons, the cut shows as a line through
+ * the middle of what is one zone. The fill is unaffected: only the outline leaves the cut out.
+ */
+export function zoneOutlines(zone: ZoneFeature): Position[][] {
+  const lines: Position[][] = [];
+  for (const polygon of zone.geometry.coordinates) {
+    for (const ring of polygon as Position[][]) {
+      let line: Position[] = [];
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1];
+        const b = ring[i];
+        if (!a || !b) continue;
+        const onCut = Math.abs(a[0]) === 180 && a[0] === b[0];
+        if (onCut) {
+          if (line.length > 1) lines.push(line);
+          line = [];
+          continue;
+        }
+        if (line.length === 0) line.push(a);
+        line.push(b);
+      }
+      if (line.length > 1) lines.push(line);
+    }
+  }
+  return lines;
+}
+
 export function zonePositions(zone: ZoneFeature): Position[] {
   return zone.geometry.coordinates.flatMap((polygon) => polygon.flatMap((ring) => ring as Position[]));
 }

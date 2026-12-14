@@ -12,7 +12,7 @@ import type { Feature, FeatureCollection } from 'geojson';
 
 import type { LiveAlert, LiveAsset, ZoneFeature } from '../api/types';
 import type { VersionedStore } from '../live/versionedStore';
-import { boundsOf, labelPoint, unwrapLongitudes, zonePositions, type Position } from './geo';
+import { boundsOf, labelPoint, unwrapLongitudes, zoneOutlines, zonePositions, type Position } from './geo';
 import { assetIcons, iconName, PIXEL_RATIO } from './icons';
 
 /** Least time between two redraws of the asset layer. */
@@ -91,6 +91,7 @@ export function MapView({ assets, alerts, zones, selectedAssetId, focusSeq, trac
         map.addImage(name, image, { pixelRatio: PIXEL_RATIO });
       }
       map.addSource('zones', { type: 'geojson', data: emptyCollection() });
+      map.addSource('zone-outlines', { type: 'geojson', data: emptyCollection() });
       map.addSource('track', { type: 'geojson', data: emptyCollection() });
       map.addSource('assets', { type: 'geojson', data: emptyCollection() });
 
@@ -106,14 +107,14 @@ export function MapView({ assets, alerts, zones, selectedAssetId, focusSeq, trac
       map.addLayer({
         id: 'zone-line-restricted',
         type: 'line',
-        source: 'zones',
+        source: 'zone-outlines',
         filter: ['==', ['get', 'class'], 'RESTRICTED'],
         paint: { 'line-color': '#f87171', 'line-width': 2 },
       });
       map.addLayer({
         id: 'zone-line-advisory',
         type: 'line',
-        source: 'zones',
+        source: 'zone-outlines',
         filter: ['==', ['get', 'class'], 'ADVISORY'],
         paint: { 'line-color': '#fbbf24', 'line-width': 1.5, 'line-dasharray': [3, 2] },
       });
@@ -190,6 +191,15 @@ export function MapView({ assets, alerts, zones, selectedAssetId, focusSeq, trac
       (map.getSource('zones') as GeoJSONSource | undefined)?.setData({
         type: 'FeatureCollection',
         features: zones.map((z) => ({ ...z, properties: { ...z.properties } })),
+      });
+      // Outlines without the 180° cut, so a zone crossing the meridian reads as one zone.
+      (map.getSource('zone-outlines') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: zones.map((z) => ({
+          type: 'Feature' as const,
+          properties: { ...z.properties },
+          geometry: { type: 'MultiLineString' as const, coordinates: zoneOutlines(z) },
+        })),
       });
       for (const zone of zones) {
         const at = labelPoint(zone);

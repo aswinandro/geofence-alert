@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 
 import type { Alert, User } from '../api/types';
-import { formatUtc } from '../util/format';
+import { formatUtc, formatWaited } from '../util/format';
 import {
   allowedCommands,
   claimAlert,
@@ -21,6 +21,8 @@ export interface AlertItemProps {
   /** A command succeeded: the server's answer, to show until the live update arrives. */
   onCommandDone: (command: AlertCommand, result: Alert, baseVersion: number) => void;
   onShowAsset: (assetId: string) => void;
+  /** Current time, from one clock shared by the whole list (not a timer per alert). */
+  now: number;
 }
 
 function statusText(alert: Alert, user: User): string {
@@ -35,7 +37,7 @@ function statusText(alert: Alert, user: User): string {
 }
 
 /** One alert with its commands. Fully keyboard operable; focus never falls back to the page start. */
-export function AlertItem({ alert, user, zoneName, onCommandDone, onShowAsset }: AlertItemProps) {
+export function AlertItem({ alert, user, zoneName, onCommandDone, onShowAsset, now }: AlertItemProps) {
   const [busy, setBusy] = useState<AlertCommand | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -134,6 +136,7 @@ export function AlertItem({ alert, user, zoneName, onCommandDone, onShowAsset }:
         <span>
           opened <time dateTime={alert.openedAt}>{formatUtc(alert.openedAt)}</time>
         </span>
+        <span className="alert__waited"> · {formatWaited(now - Date.parse(alert.openedAt))}</span>
       </p>
       {alert.status === 'RESOLVED' && alert.resolutionNote ? <p className="alert__note">Note: {alert.resolutionNote}</p> : null}
 

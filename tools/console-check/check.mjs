@@ -6,7 +6,8 @@
 //      than the console's is listed (the target: none).
 //   3. Accessibility: axe-core WCAG 2.1 A/AA scan of sign-in, alert panel, zone list and asset
 //      detail; claim and release an alert by keyboard only, checking where focus lands and that
-//      it is visible; count live-region announcements during the replay (must not flood).
+//      it is visible (focus-colour pixels in a screenshot, for every Tab stop on the way); count
+//      live-region announcements during the replay (must not flood).
 //
 //   cd tools/console-check && npm ci
 //   CONSOLE_URL=http://localhost:8080 OPERATOR_USER=op01 OPERATOR_PASSWORD=... \
@@ -214,30 +215,70 @@ if (await page.locator('.asset-detail').count()) {
 await page.getByRole('group', { name: 'Show alerts' }).getByRole('button').first().click();
 await page.locator('body').click({ position: { x: 5, y: 5 } }).catch(() => {});
 await page.evaluate(() => document.activeElement?.blur());
-const focusInfo = () =>
-  page.evaluate(() => {
+// Visible focus is measured in the rendered page, not read from CSS: a screenshot of the focused
+// element plus a 6 px margin, counting pixels of the console's focus colour (#fde047). A style
+// check said "visible" for the map while its ring was cut off by overflow: hidden, and could not
+// see that MapLibre replaces the ring of its zoom buttons.
+const RING_MIN_PIXELS = 100;
+async function ringPixels() {
+  const vp = page.viewportSize();
+  const box = await page.evaluate(() => {
+    const r = document.activeElement.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+  const x = Math.max(0, box.x - 6);
+  const y = Math.max(0, box.y - 6);
+  const clip = { x, y, width: Math.min(vp.width - x, box.w + 12), height: Math.min(vp.height - y, box.h + 12) };
+  if (clip.width <= 0 || clip.height <= 0) return 0;
+  const png = (await page.screenshot({ clip })).toString('base64');
+  return page.evaluate(async (src) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${src}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] > 235 && d[i + 1] > 205 && d[i + 1] < 240 && d[i + 2] < 110) n++;
+    }
+    return n;
+  }, png);
+}
+const focusInfo = async () => {
+  const f = await page.evaluate(() => {
     const el = document.activeElement;
     if (!el || el === document.body) return null;
-    const style = getComputedStyle(el);
     return {
       tag: el.tagName.toLowerCase(),
       text: (el.textContent ?? '').trim().slice(0, 40),
       label: el.getAttribute('aria-label'),
-      visibleFocus: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0,
     };
   });
+  if (!f) return null;
+  f.ringPixels = await ringPixels();
+  f.visibleFocus = f.ringPixels >= RING_MIN_PIXELS;
+  return f;
+};
 let tabs = 0;
 let found = null;
+const notVisible = [];
 while (tabs < 300) {
   await page.keyboard.press('Tab');
   tabs++;
   const f = await focusInfo();
+  if (f && f.tag === 'canvas') report.keyboard.mapFocusVisible = f.visibleFocus;
+  if (f && !f.visibleFocus) notVisible.push(`${f.tag} ${f.label ?? f.text}`);
   if (f && f.tag === 'button' && f.text === 'Claim') {
     found = f;
     break;
   }
 }
 report.keyboard.tabsToFirstClaim = found ? tabs : null;
+report.keyboard.stopsWithoutVisibleFocus = notVisible;
 report.keyboard.claimButtonFocusVisible = found?.visibleFocus ?? false;
 if (found) {
   await page.keyboard.press('Enter');

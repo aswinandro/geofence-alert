@@ -43,7 +43,7 @@ describe('AlertItem', () => {
       reply(409, { status: 409, title: 'Conflict', code: 'ALERT_ALREADY_CLAIMED', detail: 'x', claimedBy: 'op07' }),
     );
     const done = vi.fn();
-    render(<AlertItem alert={base} user={op1} zoneName="Hotel Line" onCommandDone={done} onShowAsset={() => undefined} />);
+    render(<AlertItem alert={base} user={op1} zoneName="Hotel Line" onCommandDone={done} onShowAsset={() => undefined} now={Date.now()} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Claim' }));
 
@@ -59,7 +59,7 @@ describe('AlertItem', () => {
     const done = vi.fn();
     fetchMock.mockResolvedValueOnce(reply(200, { ...base, status: 'CLAIMED', claimedBy: 'op01' }));
     const { rerender } = render(
-      <AlertItem alert={base} user={op1} zoneName="Hotel Line" onCommandDone={done} onShowAsset={() => undefined} />,
+      <AlertItem alert={base} user={op1} zoneName="Hotel Line" onCommandDone={done} onShowAsset={() => undefined} now={Date.now()} />,
     );
 
     // Tab to Claim and press Enter.
@@ -76,7 +76,7 @@ describe('AlertItem', () => {
         user={op1}
         zoneName="Hotel Line"
         onCommandDone={done}
-        onShowAsset={() => undefined}
+        onShowAsset={() => undefined} now={Date.now()}
       />,
     );
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Resolve…' })).toHaveFocus());
@@ -110,7 +110,7 @@ describe('AlertItem', () => {
         user={op1}
         zoneName="Hotel Line"
         onCommandDone={() => undefined}
-        onShowAsset={() => undefined}
+        onShowAsset={() => undefined} now={Date.now()}
       />,
     );
     expect(screen.getByText('Claimed by op07')).toBeInTheDocument();
