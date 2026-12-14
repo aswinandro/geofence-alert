@@ -13,9 +13,8 @@ It is delivered as an offline bundle that runs with no internet connection.
 | Frontend | React 18, TypeScript (strict), MapLibre GL (no remote tiles, fonts or glyphs) |
 | Runtime | Docker Compose: PostgreSQL, 2 backend instances, 2 console instances, nginx load balancer, linux/amd64 |
 
-> **Status:** in progress. Sections marked *pending* will be filled with real
-> measurements and results as each part is completed. Nothing in this file is
-> an estimate presented as a measurement.
+> Every number in this file was measured, and the evidence says how. Nothing is an estimate
+> presented as a measurement.
 
 ---
 
@@ -227,7 +226,6 @@ geometry.
 | 10 | CR-1 as expand, backfill, contract: nullable column + `CHECK … NOT VALID` + trigger for 1.0.0 writers; batched resumable backfill; `VALIDATE` then `SET NOT NULL` without a scan ([docs/CR-1.md](docs/CR-1.md)) | `ADD COLUMN … GENERATED … STORED` or `NOT NULL`: rewrite or scan 500 M rows under an exclusive lock; `DEFAULT 'UNKNOWN'`: wrong values until backfilled and no way to tell which rows are done |
 | 11 | No index for `?sourceType=`: the filter applies to one asset's rows found by `(asset_id, observed_at)` | A new index on 500 M rows: tens of GB and slower inserts for a filter on an already narrow result; can be added `CONCURRENTLY` if measurements call for it |
 
-*More detail and any further decisions will be added as they are made.*
 
 ---
 
@@ -347,13 +345,13 @@ everything the build fetches has to exist there first.
 
 ## 9. Limitations and incomplete areas
 
-- **Alert paging while alerts are being opened.** Pages follow the alert id. An alert whose
-  transaction takes an id and commits after a client has already read past that id is not seen by
-  that walk. A walk over a quiet system returns every alert exactly once (tested).
+- **Alert paging while alerts are being opened.** Pages follow `(openedAt, alertId)`. An alert
+  that commits after a client has already read past its opening time is not seen by that walk.
+  A walk over a quiet system returns every alert exactly once, in `openedAt` order (tested).
 - **Audit trail response** is capped at 1,000 entries per alert; the contract defines no paging for it.
 - **Live updates wait for the oldest open transaction.** A long-running transaction anywhere in the
   database holds the horizon back, so live events pause (nothing is lost) until it finishes.
-  Ingest transactions are short; the runbook will say how to find a stuck one.
+  Ingest transactions are short; [the runbook](docs/RUNBOOK.md) shows how to find and end a stuck one.
 - **"Resolved this session"** in the console lists alerts resolved while it was open (up to 500);
   older resolved alerts are in the API (`GET /api/v1/alerts?status=RESOLVED`), not in the panel.
 - **Recent track** in the asset detail is the last 30 minutes of event time, first 500 reports,
@@ -391,7 +389,24 @@ everything the build fetches has to exist there first.
 
 Commit times show the order of the work, not the hours spent on it.
 
+**Actual effort: about 10 hours** of focused work, with AI assistance (section 11).
+
 ---
+
+## 11. AI-assisted development
+
+**Tool:** Claude Code (Anthropic's coding agent, model Claude Opus) in VS Code.
+
+**How it was used:**
+- I made the design decisions (persistence, auth, timestamp and boundary rules, package layout)
+  and gave them to the agent as standing instructions; the agent wrote the code, tests, scripts
+  and documents for one stage at a time.
+- The agent neverd unsquashed. committed.committed it myself, so the history is mine an
+- Nothing was accepted because it compiled or because the agent said it worked. Every stage was
+  run for real: the test suites on PostGIS, the bundle installed from its own INSTALL.md, replay.py
+  at maximum speed, the 1.0.0 → 1.1.0 upgrade under traffic, a headless-browser console check,
+  and a probe of the running bundle with contract and edge-case requests.
+- The instructions given to the agent are in [docs/ai-instructions.md](docs/ai-instructions.md).
 
 **Where the AI was wrong, and how it was caught:**
 
