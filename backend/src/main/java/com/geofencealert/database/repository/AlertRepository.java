@@ -16,6 +16,7 @@ import org.springframework.stereotype.Repository;
 
 import com.geofencealert.database.entity.AlertEntity;
 import com.geofencealert.database.support.SqlArrays;
+import com.geofencealert.domain.AlertPosition;
 import com.geofencealert.domain.AlertStatus;
 import com.geofencealert.domain.ZoneEntry;
 
@@ -37,6 +38,8 @@ public class AlertRepository {
      * Opens one alert per entry unless that asset already has an OPEN or CLAIMED alert for that
      * zone (R3, enforced by the partial unique index), and writes the OPENED audit entry of each
      * new alert in the same statement (R5). Returns the number of alerts opened.
+     * {@code opened_at} is the clock when the row is written, not the start of the transaction: a
+     * batch transaction can run for a while, and the alert list is ordered by this time.
      */
     public int openForEntries(List<ZoneEntry> entries) {
         if (entries.isEmpty()) {
@@ -45,16 +48,18 @@ public class AlertRepository {
         return jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
                     WITH opened AS (
-                        INSERT INTO alert (asset_id, zone_id, status, trigger_report_id, trigger_observed_at, version)
-                        SELECT u.asset_id, u.zone_id, 'OPEN', u.report_id, u.observed_at, nextval('live_version')
+                        INSERT INTO alert (asset_id, zone_id, status, opened_at, trigger_report_id,
+                                           trigger_observed_at, version)
+                        SELECT u.asset_id, u.zone_id, 'OPEN', clock_timestamp(), u.report_id, u.observed_at,
+                               nextval('live_version')
                         FROM unnest(?::text[], ?::text[], ?::text[], ?::timestamptz[])
                              AS u(asset_id, zone_id, report_id, observed_at)
                         ORDER BY u.asset_id COLLATE "C", u.zone_id COLLATE "C"
                         ON CONFLICT (asset_id, zone_id) WHERE status IN ('OPEN', 'CLAIMED') DO NOTHING
-                        RETURNING id
+                        RETURNING id, opened_at
                     )
-                    INSERT INTO alert_audit (alert_id, actor, action, from_status, to_status)
-                    SELECT id, 'system', 'OPENED', NULL, 'OPEN' FROM opened
+                    INSERT INTO alert_audit (alert_id, at, actor, action, from_status, to_status)
+                    SELECT id, opened_at, 'system', 'OPENED', NULL, 'OPEN' FROM opened
                     """);
             ps.setArray(1, SqlArrays.text(con, entries, ZoneEntry::assetId));
             ps.setArray(2, SqlArrays.text(con, entries, ZoneEntry::zoneId));
@@ -71,7 +76,7 @@ public class AlertRepository {
      */
     public Optional<AlertEntity> claimIfOpen(long id, String username) {
         return jdbc.query("""
-                UPDATE alert SET status = 'CLAIMED', claimed_by = ?, claimed_at = now(), version = nextval('live_version'),
+                UPDATE alert SET status = 'CLAIMED', claimed_by = ?, claimed_at = clock_timestamp(), version = nextval('live_version'),
                                  changed_xid = pg_current_xact_id()
                 WHERE id = ? AND status = 'OPEN'
                 RETURNING %s
@@ -102,18 +107,26 @@ public class AlertRepository {
     /** CLAIMED -> RESOLVED. The caller holds the row lock and has checked the state. */
     public AlertEntity markResolved(long id, String username, String note) {
         return jdbc.queryForObject("""
-                UPDATE alert SET status = 'RESOLVED', resolved_by = ?, resolved_at = now(), resolution_note = ?,
+                UPDATE alert SET status = 'RESOLVED', resolved_by = ?, resolved_at = clock_timestamp(), resolution_note = ?,
                                  version = nextval('live_version'), changed_xid = pg_current_xact_id()
                 WHERE id = ? AND status = 'CLAIMED'
                 RETURNING %s
                 """.formatted(COLUMNS), AlertRepository::map, username, note, id);
     }
 
-    /** Up to {@code limit} alerts with an id greater than {@code afterId}, oldest first, optionally filtered. */
-    public List<AlertEntity> findPage(long afterId, AlertStatus status, String assetId, String zoneId, int limit) {
-        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM alert WHERE id > ?");
+    /**
+     * Up to {@code limit} alerts after {@code after}, oldest first (by opened_at, then id), optionally
+     * filtered. Ids alone are not in opened_at order: two batches can open alerts at the same time.
+     */
+    public List<AlertEntity> findPage(AlertPosition after, AlertStatus status, String assetId, String zoneId,
+            int limit) {
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM alert WHERE true");
         List<Object> args = new ArrayList<>();
-        args.add(afterId);
+        if (after != null) {
+            sql.append(" AND (opened_at, id) > (timestamptz 'epoch' + ? * interval '1 microsecond', ?)");
+            args.add(after.openedAtMicros());
+            args.add(after.id());
+        }
         if (status != null) {
             sql.append(" AND status = ?");
             args.add(status.name());
@@ -126,7 +139,7 @@ public class AlertRepository {
             sql.append(" AND zone_id = ?");
             args.add(zoneId);
         }
-        sql.append(" ORDER BY id LIMIT ?");
+        sql.append(" ORDER BY opened_at, id LIMIT ?");
         args.add(limit);
         return jdbc.query(sql.toString(), AlertRepository::map, args.toArray());
     }

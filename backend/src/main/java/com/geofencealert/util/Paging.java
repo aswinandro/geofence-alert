@@ -1,18 +1,22 @@
 package com.geofencealert.util;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Base64;
 
+import com.geofencealert.domain.AlertPosition;
 import com.geofencealert.exception.ApiException;
 
 /**
  * Shared rules for bounded, paged lists: limit checks and opaque cursors.
- * A cursor encodes the last id of the previous page; the next page starts after it.
+ * A cursor encodes where the previous page ended (an id, a text key, or an alert's openedAt and id);
+ * the next page starts after it.
  */
 public final class Paging {
 
     private static final String PREFIX = "v1:";
     private static final String TEXT_PREFIX = "t1:";
+    private static final String TIME_PREFIX = "a1:";
 
     private Paging() {
     }
@@ -70,6 +74,37 @@ public final class Paging {
                 throw new IllegalArgumentException();
             }
             return id;
+        } catch (IllegalArgumentException e) {
+            throw ApiException.validation("cursor is not valid");
+        }
+    }
+
+    /** A cursor that continues after an alert, in (openedAt, id) order. */
+    public static String encodeAlertCursor(Instant openedAt, long id) {
+        long micros = Math.addExact(Math.multiplyExact(openedAt.getEpochSecond(), 1_000_000L), openedAt.getNano() / 1_000);
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString((TIME_PREFIX + micros + ":" + id).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The alert to continue after; null when there is no cursor (start from the beginning). */
+    public static AlertPosition decodeAlertCursor(String cursor) {
+        if (cursor == null || cursor.isEmpty()) {
+            return null;
+        }
+        try {
+            String decoded = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+            if (!decoded.startsWith(TIME_PREFIX)) {
+                throw new IllegalArgumentException();
+            }
+            String[] parts = decoded.substring(TIME_PREFIX.length()).split(":", -1);
+            if (parts.length != 2) {
+                throw new IllegalArgumentException();
+            }
+            long id = Long.parseLong(parts[1]);
+            if (id < 0) {
+                throw new IllegalArgumentException();
+            }
+            return new AlertPosition(Long.parseLong(parts[0]), id);
         } catch (IllegalArgumentException e) {
             throw ApiException.validation("cursor is not valid");
         }

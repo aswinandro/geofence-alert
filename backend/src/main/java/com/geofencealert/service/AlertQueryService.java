@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.geofencealert.database.entity.AlertEntity;
 import com.geofencealert.database.repository.AlertAuditRepository;
 import com.geofencealert.database.repository.AlertRepository;
+import com.geofencealert.domain.AlertPosition;
 import com.geofencealert.domain.AlertStatus;
 import com.geofencealert.dto.response.AlertResponse;
 import com.geofencealert.dto.response.AuditEntryResponse;
@@ -35,16 +36,17 @@ public class AlertQueryService {
         this.audit = audit;
     }
 
-    /** Oldest first; the cursor is the last alert id of the previous page. */
+    /** Oldest first (openedAt, then id); the cursor is the last alert of the previous page. */
     @Transactional(readOnly = true)
     public PageResponse<AlertResponse> list(AlertStatus status, String assetId, String zoneId, Integer limit,
             String cursor) {
         int size = Paging.limit(limit, DEFAULT_LIMIT, MAX_LIMIT);
-        long after = Paging.decodeCursor(cursor);
+        AlertPosition after = Paging.decodeAlertCursor(cursor);
         List<AlertEntity> rows = alerts.findPage(after, status, blankToNull(assetId), blankToNull(zoneId), size + 1);
         boolean more = rows.size() > size;
         List<AlertEntity> page = more ? rows.subList(0, size) : rows;
-        String next = more ? Paging.encodeCursor(page.get(page.size() - 1).id()) : null;
+        AlertEntity last = page.isEmpty() ? null : page.get(page.size() - 1);
+        String next = more ? Paging.encodeAlertCursor(last.openedAt(), last.id()) : null;
         return new PageResponse<>(page.stream().map(AlertResponse::from).toList(), next);
     }
 

@@ -23,8 +23,15 @@ public class AlertAuditRepository {
         this.jdbc = jdbc;
     }
 
+    /**
+     * The time is the clock after the caller locked the alert, so the entries of one alert are in
+     * time order as well as id order.
+     */
     public void append(long alertId, String actor, AuditAction action, AlertStatus from, AlertStatus to) {
-        jdbc.update("INSERT INTO alert_audit (alert_id, actor, action, from_status, to_status) VALUES (?, ?, ?, ?, ?)",
+        jdbc.update("""
+                INSERT INTO alert_audit (alert_id, at, actor, action, from_status, to_status)
+                VALUES (?, clock_timestamp(), ?, ?, ?, ?)
+                """,
                 alertId, actor, action.name(), from == null ? null : from.name(), to.name());
     }
 

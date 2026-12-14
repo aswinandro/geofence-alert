@@ -140,6 +140,37 @@ class AlertEndpointTest extends PostgisTestBase {
     }
 
     @Test
+    void listIsInOpenedAtOrderEvenWhenIdsAreNot() {
+        // Two batches running at once can take alert ids in one order and opening times in the other.
+        String asset = newAssetId();
+        java.time.Instant t = java.time.Instant.now().minusSeconds(3600);
+        for (int i = 0; i < 3; i++) {
+            report(asset, t.plusSeconds(2L * i), IN_Z01);
+            String id = alertIds(asset).get(i).toString();
+            command(id, "claim", OP1);
+            resolve(id, OP1, Map.of("note", "ok"));
+            report(asset, t.plusSeconds(2L * i + 1), OUTSIDE);
+        }
+        List<Long> ids = alertIds(asset);
+        jdbc.update("UPDATE alert SET opened_at = opened_at + interval '1 hour' WHERE id = ?", ids.get(0));
+
+        List<String> order = new java.util.ArrayList<>();
+        List<String> openedAt = new java.util.ArrayList<>();
+        String cursor = null;
+        do {
+            Map page = get("/api/v1/alerts?assetId=" + asset + "&limit=1" + (cursor == null ? "" : "&cursor=" + cursor),
+                    OP1, Map.class).getBody();
+            for (Map item : (List<Map>) page.get("items")) {
+                order.add((String) item.get("alertId"));
+                openedAt.add((String) item.get("openedAt"));
+            }
+            cursor = (String) page.get("nextCursor");
+        } while (cursor != null);
+        assertThat(order).containsExactly(ids.get(1).toString(), ids.get(2).toString(), ids.get(0).toString());
+        assertThat(openedAt).isSorted();
+    }
+
+    @Test
     void listFiltersAndLimits() {
         String alertId = newOpenAlert();
         String asset = (String) get("/api/v1/alerts/" + alertId, OP1, Map.class).getBody().get("assetId");
